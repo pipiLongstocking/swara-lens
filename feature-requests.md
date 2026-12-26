@@ -16,13 +16,12 @@ song either playing or muted.
 Compute heavy: do this later. The player has a basic microphone trace today; this request is for a
 proper live overlay that stays locked to the song's line and shows where the two part ways.
 
-## A better way to show swaras: the polygon
-
-Show the swaras on the twelve-point wheel with the scale drawn as a polygon inside it, the way the
-home page preview does, with the swara being sung lit as the voice moves. Bring that into the player
-as a real view rather than a decoration.
-
 ## A guide that sings the swaras
 
 Play the guide with the swaras actually sung ("Sa", "Re", "Ga" …) instead of a monotonic beep.
 One idea: sample my own voice singing each swara and play those back at the right pitch and length.
+
+## Done
+
+- **The swara wheel** (asked for as "a better way to show swaras: the polygon"): the player now
+  shows the swara being sung on a twelve-point wheel with the scale drawn as a shape inside it.

@@ -68,6 +68,8 @@ Press `Ctrl+C` in the terminal to stop the app.
 - Finds **Sa**, the tuning, and the nearest parent scale, named as a Hindustani thaat, a Carnatic
   melakarta and a Western mode.
 - Finds the **tempo** and beat positions.
+- Leaves out what is not sung: a breath, an "s" or "sh", and the faint tail of a note in the reverb
+  all get a pitch from a pitch tracker, and none of them is drawn or named.
 - Names a swara only where the voice lands or turns. Vibrato, wobble and small pulls towards a
   neighbour stay part of the swara they decorate instead of becoming notes of their own. The first
   swara of every phrase is always named, however short.
@@ -78,13 +80,16 @@ Press `Ctrl+C` in the terminal to stop the app.
 **The player**
 
 - A scrolling swara view: the melody line over one lane per swara, with held notes, ornaments, beats,
-  phrase breaks and a map of the whole song. Scroll, drag and zoom freely. The lanes slide up and
-  down with the melody so each swara has room.
+  phrase breaks and a map of the whole song. Scroll, drag and zoom freely. A song that fits is
+  shown whole; for a wider one the lanes stay still until the voice is about to leave them, then
+  glide once to where the next few seconds are.
 - Every note is named on the line, and so is every quick touch between notes, with a dot at the
   turning point. Underneath, the melody is written out as sargam: notes full size, touches small
   and raised, the way kan swaras are written.
-- The swara being sung is always lit: its lane glows, its name rides on the playhead, and a large
-  *previous › now › next* display sits in the corner.
+- **The swara wheel**: twelve places on a circle with Sa at the top, the song's scale drawn as a
+  shape inside it and named at its corners. The corner of the swara being sung lights up, the next
+  one is ringed, and a needle follows the exact pitch, so an ornament is seen swinging between
+  corners. The swara's lane glows on the plot as well.
 - The line is drawn **Smooth** (everything the voice did, every slide, touch and vibrato, without
   consonant dips and tracking jitter) or **As sung** (the pitch exactly as tracked). `R` switches
   between them.
@@ -132,7 +137,7 @@ ornament, scroll to move, pinch or `⌘`-scroll to zoom in time, `⌥`-scroll to
 | --- | --- | --- |
 | Read the audio | `swaralens/audio_io.py` | libsndfile reads mp3, wav, flac and ogg directly; other formats go through a bundled ffmpeg. No system ffmpeg is needed. |
 | Separate the voice | `swaralens/separate.py` | [Demucs](https://github.com/adefossez/demucs) `htdemucs_ft`, using the Mac's GPU when there is one. The music is the mix minus the voice. |
-| Track the pitch | `swaralens/pitch.py` | [CREPE](https://github.com/maxrmorrison/torchcrepe) gives a robust, octave-correct track; a short-window autocorrelation (about three pitch periods) then sharpens it so fast ornaments are not smeared. Pitch that is only an instrument leaking into the vocal track is recognised and dropped. |
+| Track the pitch | `swaralens/pitch.py` | [CREPE](https://github.com/maxrmorrison/torchcrepe) gives a robust, octave-correct track; a short-window autocorrelation (about three pitch periods) then sharpens it so fast ornaments are not smeared. Pitch that is only an instrument leaking into the vocal track is recognised and dropped, and so is pitch read off hiss: a frame with most of its power above 3.5 kHz, or a flat spectrum, is a breath or a sibilant. |
 | Find Sa and the scale | `swaralens/tonic.py` | Candidates for Sa are scored on the key of the accompaniment, the notes the singer holds longest, and the notes phrases end on. |
 | Find the beat | `swaralens/rhythm.py` | librosa's beat tracker on the accompaniment. |
 | Notes and ornaments | `swaralens/transcribe.py` | The voice only counts as having left a swara once it is most of the way to the next one, so vibrato, wobble and small pulls stay one note; a slow swing that settles on the neighbour is two. Movement between notes is classified by its shape, speed and range. Consonants and syllable onsets are detected and not mistaken for ornaments. The line that is drawn is the tracked pitch with consonants bridged and jitter smoothed out; nothing melodic is removed from it. |
@@ -157,6 +162,9 @@ What has been measured:
 
 What to keep in mind:
 
+- **Breaths are told from singing by their sound, not by ear.** A breath or sibilant is recognised
+  as hiss. A very breathy sung note could be taken for one and left out; switch to **As sung** if
+  a note you can hear is missing from the line.
 - **Ornament detection is a best guess.** It finds the real ones, and it also flags some ordinary
   movement between syllables, mostly as short kans and murkis. Sorting by *Hardest first* puts the
   substantial ones at the top. The pitch line is the ground truth: trust it over the labels.
@@ -178,8 +186,8 @@ What to keep in mind:
 
 ## What is planned
 
-See [`feature-requests.md`](feature-requests.md): a phone layout, a live sing-along trajectory, a
-swara-wheel view, and a guide voice that sings the swara names.
+See [`feature-requests.md`](feature-requests.md): a phone layout, a live sing-along trajectory,
+and a guide voice that sings the swara names.
 
 ## Command line
 
@@ -205,7 +213,7 @@ note that wobbles, a 60 ms touch, a known Sa and tempo) and check that the analy
 run.sh            set up and start
 swaralens/        the analyser and the local server (Python)
 web/              the player (HTML, CSS, JavaScript modules, no build step)
-  js/             engine (playback), view (canvas), lens (drills), home (home page), model, swara names
+  js/             engine (playback), view (canvas), lens (drills), home and motion (home page), model, swara names
   vendor/         Signalsmith Stretch
   fonts/          self-hosted open-licence fonts
 demo/             a short synthetic clip (original, generated by swaralens/synth.py)
