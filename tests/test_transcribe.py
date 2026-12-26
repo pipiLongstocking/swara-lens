@@ -242,3 +242,14 @@ def test_consonant_dip_is_bridged_in_the_line():
     weak[dip.min() - 2:dip.max() + 3] = True
     line, raw = _line(transcribe(x, weak=weak), x)
     assert raw.min() < 61.5 and line.min() > 63.8
+
+
+def test_a_murmur_with_nothing_clearly_sung_is_drawn_but_not_named():
+    s = Score().rest(0.2).hold(4, 0.5).rest(0.3).hold(2, 0.2).rest(0.3).hold(0, 0.5).rest(0.2)
+    x = s.contour() + SA
+    weak = np.zeros(len(x), dtype=bool)
+    weak[np.abs(x - 62) < 0.5] = True                 # the middle stretch is all consonant
+    r = transcribe(x, weak=weak)
+    assert [n[2] - 60 for n in r["notes"]] == [4, 0]
+    mid = np.flatnonzero(np.abs(x - 62) < 0.5)
+    assert np.allclose(r["smooth"][mid[3:-3]], 62, atol=0.2)

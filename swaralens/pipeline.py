@@ -22,7 +22,7 @@ import numpy as np
 from . import HOP, SR, __version__
 from . import tonic as tonic_mod
 from .audio_io import load_audio, tag_title, write_flac
-from .pitch import bleed_mask, frame_energy_db, track_pitch
+from .pitch import bleed_mask, drop_faint, drop_hiss, frame_energy_db, hiss, track_pitch
 from .rhythm import estimate_beats
 from .transcribe import transcribe
 
@@ -30,7 +30,7 @@ Progress = Callable[[str, float], None]
 
 # Bumped whenever notes, ornaments or the drawn line are worked out differently.
 # Older bundles are brought up to date from their stored pitch (see `upgrade`).
-ANALYSIS_VERSION = 6
+ANALYSIS_VERSION = 7
 
 # (stage name shown to the user, share of total time)
 STAGES = [("Reading audio", 0.02), ("Separating the voice", 0.45),
@@ -72,8 +72,10 @@ def _melody_fields(tr: dict) -> dict:
 def upgrade(bundle: Path) -> bool:
     """Redo notes, ornaments and the drawn line of an older bundle.
 
-    Uses the pitch already stored in it, so it takes a second and does not need
-    the audio. Sa and tempo are left as they were. Returns True if it changed.
+    Uses the pitch already stored in it, so it takes a few seconds. The vocal
+    track, when it is still in the bundle, is read only to find breaths and
+    sibilants in bundles that predate that check. Sa and tempo are left as
+    they were. Returns True if it changed.
     """
     path = bundle / "analysis.json"
     analysis = json.loads(path.read_text())
@@ -81,6 +83,16 @@ def upgrade(bundle: Path) -> bool:
         return False
     midi = _unpack_midi(analysis["pitch"]["f0"])
     weak = np.frombuffer(base64.b64decode(analysis["pitch"]["weak"]), np.uint8).astype(bool)
+    vocals = bundle / "vocals.flac"
+    if analysis.get("version", 1) < 7 and vocals.exists():
+        # bundles from before version 7 still carry pitch read off breaths and sibilants
+        y = load_audio(vocals, analysis["sr"]).mean(axis=0)
+        share, flat = hiss(y, analysis["sr"], len(midi), analysis["hop"])
+        midi, weak = drop_hiss(midi, weak, share, flat, analysis["hop"])
+        level = np.frombuffer(base64.b64decode(analysis["pitch"]["energy"]), np.uint8)
+        midi = drop_faint(midi, level / 255.0 * 70.0 - 70.0)
+        analysis["pitch"]["f0"] = _pack_midi(midi)
+        analysis["pitch"]["weak"] = _b64(weak.astype(np.uint8))
     tr = transcribe(midi, analysis["hop"], analysis["tuning"] / 100, weak)
     for key in ("smooth", "steps", "plain"):
         analysis["pitch"][key] = _pack_midi(tr[key])

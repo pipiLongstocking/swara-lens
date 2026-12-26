@@ -376,6 +376,9 @@ def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None,
     n = len(x)
     if weak is None:
         weak = np.zeros(n, dtype=bool)
+    if float((~weak).sum()) * hop < NOTE_MIN:
+        # nothing in it is clearly sung: a murmur or a breath, not a swara
+        return [], [], _draw_line(x, np.zeros(n, dtype=bool), hop)
     turns = [t for t in zigzag(x) if not weak[max(0, t - 2):t + 3].any()]
     xq = x.copy()                         # the contour with vibrato removed
     vib = np.zeros(n, dtype=bool)

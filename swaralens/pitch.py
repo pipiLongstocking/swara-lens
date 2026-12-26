@@ -164,6 +164,98 @@ def frame_energy_db(y: np.ndarray, sr: int, n_frames: int, hop: float = HOP,
     return 10.0 * np.log10(np.maximum(ms, 1e-12))
 
 
+def hiss(y: np.ndarray, sr: int, n_frames: int, hop: float = HOP, win: int = 1024,
+         split_hz: float = 3500.0) -> tuple[np.ndarray, np.ndarray]:
+    """How much of each frame is hiss rather than voice.
+
+    Returns (share, flatness). `share` is the part of the frame's power above
+    `split_hz`: a sung vowel keeps almost all of its power below that, a
+    sibilant almost none. `flatness` is the spectral flatness between 300 Hz
+    and 8 kHz: near 0 for the harmonics of a voice, high for the broad noise of
+    a breath.
+    """
+    y = np.asarray(y, dtype=np.float32)
+    centers = np.round(np.arange(n_frames) * hop * sr).astype(np.int64)
+    pad = np.concatenate([np.zeros(win // 2, np.float32), y, np.zeros(win, np.float32)])
+    window = np.hanning(win).astype(np.float32)
+    freqs = np.fft.rfftfreq(win, 1.0 / sr)
+    high = freqs >= split_hz
+    body = freqs >= 150.0
+    band = (freqs >= 300.0) & (freqs <= 8000.0)
+    share = np.zeros(n_frames)
+    flat = np.zeros(n_frames)
+    offs = np.arange(win)
+    for a in range(0, n_frames, 4096):
+        c = np.clip(centers[a:a + 4096], 0, len(y))
+        frames = pad[c[:, None] + offs[None, :]] * window
+        power = np.abs(np.fft.rfft(frames, axis=1)) ** 2 + 1e-12
+        share[a:a + len(c)] = power[:, high].sum(axis=1) / power[:, body].sum(axis=1)
+        flat[a:a + len(c)] = (np.exp(np.log(power[:, band]).mean(axis=1))
+                              / power[:, band].mean(axis=1))
+    return share, flat
+
+
+def drop_hiss(midi: np.ndarray, weak: np.ndarray, share: np.ndarray, flat: np.ndarray,
+              hop: float = HOP, max_share: float = 0.3, max_flat: float = 0.2,
+              keep_under: float = 0.08, min_island: float = 0.04) -> tuple[np.ndarray, np.ndarray]:
+    """Forget pitch that was read off a breath or a sibilant.
+
+    A pitch tracker still reports a pitch on hiss, and it looks like a note. A
+    stretch of hiss at either end of a sung run (a breath in, a breath out, a
+    leading "s") or longer than `keep_under` is taken out of the contour. A
+    shorter one inside a run is an ordinary consonant: it is kept and marked
+    weak, so the transcriber draws across it and names nothing on it.
+    Returns (midi, weak), both new arrays.
+    """
+    from scipy.ndimage import median_filter
+
+    midi = midi.copy()
+    weak = weak.copy()
+    n = min(len(midi), len(share))
+    voiced = ~np.isnan(midi[:n])
+    hissy = voiced & ((median_filter(share[:n], size=7, mode="nearest") > max_share)
+                      | (median_filter(flat[:n], size=7, mode="nearest") > max_flat))
+    edge = max(1, int(round(0.02 / hop)))
+    for a, b in _runs(hissy):
+        if b - a < 2:
+            continue
+        at_start = not voiced[max(0, a - edge):a].all() or a < edge
+        at_end = not voiced[b:b + edge].all() or b + edge > n
+        if at_start or at_end or (b - a) * hop >= keep_under:
+            lo = a
+            hi = b
+            while at_start and lo > 0 and voiced[lo - 1]:
+                lo -= 1
+            while at_end and hi < n and voiced[hi]:
+                hi += 1
+            midi[lo:hi] = np.nan
+        else:
+            weak[a:b] = True
+    # what is left over in specks was only the edge of the hiss
+    for a, b in _runs(~np.isnan(midi)):
+        if (b - a) * hop < min_island:
+            midi[a:b] = np.nan
+    return midi, weak
+
+
+def drop_faint(midi: np.ndarray, energy_db: np.ndarray, floor_db: float = -30.0) -> np.ndarray:
+    """Forget stretches that never come within `floor_db` of the singing level.
+
+    What is left of a note in the reverb, or of another voice far back in the
+    mix, still has a pitch, but nobody hears it as a sung swara.
+    """
+    out = midi.copy()
+    n = min(len(out), len(energy_db))
+    voiced = ~np.isnan(out[:n])
+    if voiced.sum() < 20:
+        return out
+    ref = np.percentile(energy_db[:n][voiced], 90)
+    for a, b in _runs(voiced):
+        if energy_db[a:b].max() < ref + floor_db:
+            out[a:b] = np.nan
+    return out
+
+
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     """[start, end) index pairs of the True runs in a boolean array."""
     if not mask.any():
@@ -316,9 +408,11 @@ def track_pitch(y: np.ndarray, sr: int, hop: float = HOP,
     midi = fix_octaves(midi)
     midi = clean_contour(midi, hop)
     midi = smooth_runs(midi, 3)
+    share, flat = hiss(y, sr, n, hop)
+    midi, weak = drop_hiss(midi, weak_frames(energy, clarity, hop), share, flat, hop)
+    midi = drop_faint(midi, energy)
     progress(1.0)
-    return {"midi": midi, "conf": conf, "clarity": clarity, "energy_db": energy,
-            "weak": weak_frames(energy, clarity, hop)}
+    return {"midi": midi, "conf": conf, "clarity": clarity, "energy_db": energy, "weak": weak}
 
 
 def weak_frames(energy_db: np.ndarray, clarity: np.ndarray, hop: float = HOP,

@@ -84,3 +84,57 @@ def test_bleed_mask_drops_quiet_leakage_but_keeps_soft_solo_voice():
     assert not mask[100:600].any()
     assert not mask[1400:1700].any()
     assert not mask[:100].any()
+
+
+# ------------------------------------------------- breaths and sibilants
+
+def _breath(seconds: float, seed: int = 1) -> np.ndarray:
+    """Broad noise with no harmonics in it, the way a breath in sounds."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * SR)
+    return 0.05 * rng.standard_normal(n) * np.hanning(n)
+
+
+def _sibilant(seconds: float, seed: int = 2) -> np.ndarray:
+    """Noise tilted towards the top of the spectrum, like an "s"."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * SR)
+    return 0.1 * np.diff(rng.standard_normal(n + 2), 2) * np.hanning(n)
+
+
+def _tone(seconds: float) -> np.ndarray:
+    return render_voice(np.full(int(round(seconds / HOP)), SA + 7.0))
+
+
+def _as_tracked(y: np.ndarray):
+    """A tracker that reports the same pitch on every frame, noise included."""
+    from swaralens.pitch import drop_hiss, hiss
+    n = int(len(y) / SR / HOP)
+    share, flat = hiss(y, SR, n, HOP)
+    midi, weak = drop_hiss(np.full(n, SA + 7.0), np.zeros(n, dtype=bool), share, flat, HOP)
+    return np.arange(n) * HOP, midi, weak
+
+
+def test_a_breath_between_two_phrases_is_not_pitch():
+    t, midi, _weak = _as_tracked(np.concatenate([_tone(0.5), _breath(0.4), _tone(0.5)]))
+    assert np.isnan(midi[(t > 0.58) & (t < 0.82)]).all()
+    assert not np.isnan(midi[(t > 0.05) & (t < 0.42)]).any()
+    assert not np.isnan(midi[(t > 0.98) & (t < 1.35)]).any()
+
+
+def test_a_sibilant_before_a_note_is_dropped_and_a_short_one_inside_is_only_weak():
+    t, midi, weak = _as_tracked(np.concatenate([_sibilant(0.15), _tone(0.5), _sibilant(0.06), _tone(0.5)]))
+    assert np.isnan(midi[t < 0.1]).all()                       # the leading "s"
+    inside = (t > 0.67) & (t < 0.69)
+    assert not np.isnan(midi[inside]).any() and weak[inside].all()
+    assert not weak[(t > 0.25) & (t < 0.55)].any()             # the vowel itself is untouched
+
+
+def test_a_stretch_far_below_the_singing_level_is_dropped():
+    from swaralens.pitch import drop_faint
+    midi = np.full(400, 60.0)
+    midi[200:240] = np.nan
+    level = np.full(400, -12.0)
+    level[240:] = -50.0
+    out = drop_faint(midi, level)
+    assert not np.isnan(out[:200]).any() and np.isnan(out[240:]).all()
