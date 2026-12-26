@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Swara Lens</title>
+  <meta name="description" content="Slow down a song, see every swara, and learn its gamakas piece by piece.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23181715'/%3E%3Cpath d='M5 20c4 0 4-9 8-9s4 12 8 12 3-7 6-7' fill='none' stroke='%23cc785c' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/cormorant-garamond-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ===================================================== library screen -->
+<div id="library" class="screen">
+  <header class="site-head">
+    <a class="brand" href="./" aria-label="Swara Lens">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M3 20c4.5 0 4.5-10 9-10s4.5 13 9 13 3.5-8 8-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+      <span>Swara Lens</span>
+    </a>
+    <span class="head-note">Runs on this computer. Your songs never leave it.</span>
+  </header>
+
+  <main class="lib">
+    <section class="hero">
+      <div class="hero-text">
+        <h1>See every swara. Slow down every gamaka.</h1>
+        <p class="lead">Drop in a song. Swara Lens lifts out the voice, finds Sa, the scale and the tempo, and draws each note and ornament so you can slow it down, loop it, and rebuild it one swara at a time.</p>
+      </div>
+      <label class="drop" id="drop" tabindex="0">
+        <input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg" hidden>
+        <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true"><path d="M24 32V10m0 0-8 8m8-8 8 8M9 30v6a3 3 0 0 0 3 3h24a3 3 0 0 0 3-3v-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <strong>Drop a song here</strong>
+        <span class="muted">mp3, wav, flac or m4a · about a minute to analyse</span>
+        <span class="btn btn-primary">Choose a file</span>
+      </label>
+    </section>
+
+    <section class="shelf">
+      <div class="shelf-head">
+        <h2>Your songs</h2>
+        <span class="muted" id="songCount"></span>
+      </div>
+      <div id="jobs" class="jobs"></div>
+      <div id="songs" class="songs"></div>
+    </section>
+  </main>
+</div>
+
+<!-- ====================================================== player screen -->
+<div id="player" class="screen" hidden>
+  <header class="topbar">
+    <button id="back" class="icon-btn" aria-label="Back to your songs" title="Back to your songs">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <h1 id="title" title="Double-click to rename"></h1>
+    <div class="facts">
+      <button class="fact" id="factSa" title="Change Sa"><span class="k">Sa</span><span class="v" id="saVal">–</span></button>
+      <button class="fact" id="factScale" title="Scale and swaras used"><span class="k">Scale</span><span class="v" id="scaleVal">–</span></button>
+      <button class="fact" id="factBpm" title="Tempo and beat grid"><span class="k">Tempo</span><span class="v" id="bpmVal">–</span></button>
+      <label class="select" title="Swara names">
+        <select id="notation" aria-label="Swara names">
+          <option value="hindustani">Hindustani</option>
+          <option value="carnatic">Carnatic</option>
+          <option value="western">Western</option>
+        </select>
+      </label>
+      <button id="helpBtn" class="icon-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
+    </div>
+  </header>
+
+  <div class="stage">
+    <section class="viz">
+      <canvas id="minimap" aria-label="Whole-song overview"></canvas>
+      <div class="canvas-wrap">
+        <canvas id="view" aria-label="Swara view"></canvas>
+        <div id="loading" class="loading"><div class="spinner"></div><span id="loadingText">Loading…</span></div>
+        <button id="followBtn" class="float-btn" hidden>Back to playhead</button>
+        <div id="turn" class="turn" hidden>Your turn</div>
+      </div>
+
+      <div class="transport">
+        <div class="row">
+          <button id="play" class="play" aria-label="Play" title="Play / pause (Space)">
+            <svg class="i-play" viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+            <svg class="i-pause" viewBox="0 0 24 24" width="22" height="22"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
+          </button>
+          <div class="time"><span id="timeNow">0:00.0</span><span class="sep">/</span><span id="timeDur">0:00</span></div>
+
+          <div class="group speed">
+            <span class="glabel">Speed</span>
+            <input id="speed" type="range" min="25" max="100" step="5" value="100" aria-label="Speed">
+            <output id="speedVal">100%</output>
+            <div class="seg small" id="speedPresets">
+              <button data-speed="25">25</button><button data-speed="50">50</button><button data-speed="75">75</button><button data-speed="100" class="on">100</button>
+            </div>
+          </div>
+
+          <div class="group loop">
+            <span class="glabel">Loop</span>
+            <button class="chip" id="loopA" title="Set loop start at the playhead ( [ )">Start</button>
+            <button class="chip" id="loopB" title="Set loop end at the playhead ( ] )">End</button>
+            <button class="chip toggle" id="loopOn" title="Loop on / off (L)" disabled>Loop</button>
+            <button class="chip" id="loopPhrase" title="Loop the phrase under the playhead (P)">Phrase</button>
+            <button class="chip ghost" id="loopClear" title="Clear the loop (Esc)" disabled>Clear</button>
+            <span class="loop-len" id="loopLen"></span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="group">
+            <span class="glabel">Listen to</span>
+            <div class="seg" id="listen">
+              <button data-listen="voice" class="on" title="The singer">Singer</button>
+              <button data-listen="both" title="Singer and guide together">Both</button>
+              <button data-listen="guide" title="Only the guide: the swaras played for you">Guide</button>
+            </div>
+          </div>
+          <div class="group" id="guideGroup">
+            <span class="glabel">Guide plays</span>
+            <div class="seg" id="guideStyle">
+              <button data-style="0" class="on" title="Follows every bend of the voice">Every bend</button>
+              <button data-style="1" title="Each swara of the ornament as a crisp separate note">Crisp swaras</button>
+              <button data-style="2" title="Only the held notes: the tune without ornaments">Plain tune</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <button class="chip toggle" id="droneBtn" title="Sa-Pa drone (D)">Drone</button>
+          <button class="chip toggle" id="clickBtn" title="Metronome click (C)">Click</button>
+          <button class="chip toggle" id="micBtn" title="Sing along: your pitch is drawn in green (M)">Sing along</button>
+          <div class="stepper" title="Shift the song to your own Sa">
+            <button id="transDown" aria-label="Lower by a semitone">−</button>
+            <span id="transVal">Original key</span>
+            <button id="transUp" aria-label="Raise by a semitone">+</button>
+          </div>
+          <button class="chip" id="mixBtn" title="Volumes">Mix</button>
+          <div class="spacer"></div>
+          <span class="glabel">Zoom</span>
+          <div class="zoom">
+            <button id="zoomOut" aria-label="Zoom out" title="Zoom out (Z)">−</button>
+            <button id="zoomIn" aria-label="Zoom in" title="Zoom in (X)">+</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side" id="side">
+      <section class="card lens" id="lens" hidden>
+        <header class="card-head">
+          <div>
+            <span class="lens-badge badge">Murki</span>
+            <span class="lens-title"></span>
+          </div>
+          <button class="icon-btn small lens-close" aria-label="Close the lens">×</button>
+        </header>
+        <p class="lens-sub muted"></p>
+        <canvas class="lens-canvas"></canvas>
+        <div class="lens-notation"></div>
+        <div class="lens-steps"></div>
+        <div class="drills">
+          <button class="btn btn-primary" data-drill="buildup" title="Step 1, then 1-2, then 1-2-3… until the whole ornament">Build it up</button>
+          <button class="btn" data-drill="ladder" title="40% → 55% → 70% → 85% → 100%">Speed ladder</button>
+          <button class="btn" data-drill="respond" title="It sings, then you sing">Call &amp; response</button>
+          <button class="btn" data-drill="compare" title="Crisp swaras from the guide, then the singer">Swaras vs singer</button>
+        </div>
+        <div class="drill-row">
+          <span class="drill-status"></span>
+          <button class="chip drill-stop" hidden>Stop</button>
+        </div>
+        <div class="drill-opts">
+          <span class="stepper mini"><button class="reps-minus" aria-label="Fewer repeats">−</button><span class="reps-val">2×</span><button class="reps-plus" aria-label="More repeats">+</button></span>
+          <span class="muted">each</span>
+          <label class="check"><input type="checkbox" class="sing-back"> Leave a gap to sing back</label>
+        </div>
+        <div class="lens-actions">
+          <button class="link lens-copy">Copy notation</button>
+          <button class="link lens-bookmark">Save bookmark</button>
+        </div>
+      </section>
+
+      <section class="card" id="ornCard">
+        <header class="card-head">
+          <h2>Ornaments <span class="muted" id="ornCount"></span></h2>
+          <div class="seg small" id="ornSort">
+            <button data-sort="time" class="on">In order</button><button data-sort="level">Hardest first</button>
+          </div>
+        </header>
+        <div class="filters" id="ornFilters"></div>
+        <div class="orn-list" id="ornList"></div>
+      </section>
+
+      <section class="card" id="bmCard">
+        <header class="card-head"><h2>Bookmarks</h2></header>
+        <div id="bmList" class="bm-list"></div>
+        <p class="muted empty" id="bmEmpty">Drag across the view to select a passage, then save it here to come back to.</p>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<div id="popover" class="popover" hidden></div>
+<div id="toast" class="toast" hidden></div>
+
+<dialog id="help">
+  <h2>Keyboard shortcuts</h2>
+  <div class="keys">
+    <kbd>Space</kbd><span>Play / pause</span>
+    <kbd>←</kbd> <kbd>→</kbd><span>Back / forward 2 s (with Shift: 0.25 s)</span>
+    <kbd>[</kbd> <kbd>]</kbd><span>Set loop start / end at the playhead</span>
+    <kbd>L</kbd><span>Loop on / off</span>
+    <kbd>P</kbd><span>Loop the phrase under the playhead</span>
+    <kbd>Esc</kbd><span>Clear the loop, close the lens</span>
+    <kbd>−</kbd> <kbd>=</kbd><span>Slower / faster by 5%</span>
+    <kbd>1</kbd>–<kbd>4</kbd><span>Speed 25 / 50 / 75 / 100%</span>
+    <kbd>G</kbd><span>Singer → both → guide</span>
+    <kbd>S</kbd><span>Guide: every bend → crisp swaras → plain tune</span>
+    <kbd>N</kbd> <kbd>B</kbd><span>Next / previous ornament</span>
+    <kbd>D</kbd> <kbd>C</kbd> <kbd>M</kbd><span>Drone, click, sing along</span>
+    <kbd>Z</kbd> <kbd>X</kbd><span>Zoom out / in</span>
+    <kbd>F</kbd><span>Follow the playhead</span>
+  </div>
+  <h2>In the view</h2>
+  <div class="keys">
+    <span class="k2">Click</span><span>Jump there</span>
+    <span class="k2">Drag</span><span>Select a passage to loop (snaps to notes)</span>
+    <span class="k2">Double-click</span><span>Loop that phrase, or open that ornament</span>
+    <span class="k2">Scroll</span><span>Move through the song</span>
+    <span class="k2">Pinch / ⌘-scroll</span><span>Zoom in time</span>
+    <span class="k2">⌥-scroll</span><span>Zoom in pitch</span>
+  </div>
+  <form method="dialog"><button class="btn btn-primary">Close</button></form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,836 @@
+// @ts-check
+// The scrolling swara view and the whole-song minimap.
+
+import { drawSwara, ORNAMENT_INFO } from './swara.js';
+import { fmtTime } from './store.js';
+
+export const C = {
+  bg: '#181715', gutter: '#1f1e1b', raised: '#252320',
+  ink: '#faf9f5', soft: '#a09d96', faint: 'rgba(250,249,245,0.07)',
+  coral: '#cc785c', teal: '#5db8a6', amber: '#e8a55a',
+};
+const FONT = '"Inter", system-ui, sans-serif';
+const SERIF = '"Cormorant Garamond", "Iowan Old Style", Georgia, serif';
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
+
+const GUTTER = 54;
+const RULER = 24;
+const STRIP = 34;
+
+const rgba = (hex, a) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+};
+
+/** Fit a canvas to its CSS box at device resolution. Returns CSS size. */
+export function fitCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+/**
+ * Stroke the pitch contour between two times. Shared by the main view and the lens.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {import('./model.js').Song} song
+ * @param {(t:number)=>number} X @param {(g:number)=>number} Y
+ * @param {{from:number,to:number,color:string,width:number,weakAlpha?:number,array?:Float32Array,stride?:number}} o
+ */
+export function strokeContour(ctx, song, X, Y, o) {
+  const arr = o.array || song.f0;
+  const hop = song.hop;
+  const stride = o.stride || 1;
+  const i0 = Math.max(0, Math.floor(o.from / hop) - 1);
+  const i1 = Math.min(arr.length - 1, Math.ceil(o.to / hop) + 1);
+  const strong = new Path2D();
+  const weak = new Path2D();
+  let prev = false;
+  let prevWeak = false;
+  let px = 0;
+  let py = 0;
+  for (let i = i0; i <= i1; i += stride) {
+    const m = arr[i];
+    if (m <= 0) { prev = false; continue; }
+    const x = X(i * hop);
+    const y = Y(m - song.tuning);
+    const wk = song.weak[i] === 1 && o.weakAlpha !== undefined;
+    const path = wk ? weak : strong;
+    if (!prev) path.moveTo(x, y);
+    else {
+      if (wk !== prevWeak) path.moveTo(px, py);
+      path.lineTo(x, y);
+    }
+    prev = true;
+    prevWeak = wk;
+    px = x;
+    py = y;
+  }
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = o.width;
+  ctx.strokeStyle = o.color;
+  ctx.stroke(strong);
+  if (o.weakAlpha !== undefined) {
+    ctx.save();
+    ctx.globalAlpha *= o.weakAlpha;
+    ctx.stroke(weak);
+    ctx.restore();
+  }
+}
+
+/** Swara lanes: one row per semitone, scale notes emphasised. */
+export function drawLanes(ctx, song, Y, x0, x1, gLo, gHi, rowH) {
+  for (let k = Math.floor(gLo); k <= Math.ceil(gHi); k++) {
+    const y = Y(k);
+    const rel = (((k - song.saK) % 12) + 12) % 12;
+    const inScale = song.inScale(k);
+    if (inScale) {
+      ctx.fillStyle = rel === 0 ? rgba(C.coral, 0.10) : 'rgba(250,249,245,0.028)';
+      ctx.fillRect(x0, y - rowH / 2, x1 - x0, rowH);
+    }
+    ctx.strokeStyle = rel === 0 ? rgba(C.coral, 0.55) : rel === 7 ? 'rgba(250,249,245,0.22)'
+      : inScale ? 'rgba(250,249,245,0.11)' : 'rgba(250,249,245,0.04)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, Math.round(y) + 0.5);
+    ctx.lineTo(x1, Math.round(y) + 0.5);
+    ctx.stroke();
+  }
+}
+
+export class View {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {import('./engine.js').Engine} engine
+   * @param {{onSeek:(t:number)=>void, onLoop:(a:number,b:number)=>void, onOrnament:(o:any)=>void,
+   *          onUserScroll:()=>void}} handlers
+   */
+  constructor(canvas, engine, handlers) {
+    this.canvas = canvas;
+    this.engine = engine;
+    this.h = handlers;
+    /** @type {import('./model.js').Song|null} */
+    this.song = null;
+    this.t0 = 0;
+    this.pps = 150;
+    this.gLo = 48;
+    this.gHi = 72;
+    this.follow = true;
+    this.snap = true;
+    this.guideStyle = 0;
+    this.showGuide = false;
+    /** @type {{pos:number,g:number}[]} */
+    this.mic = [];
+    /** @type {any} */
+    this.selected = null;
+    /** @type {{a:number,b:number}|null} region a practice drill is working on */
+    this.focus = null;
+    this.ghost = false;
+    this.hover = /** @type {{x:number,y:number}|null} */ (null);
+    this.drag = /** @type {any} */ (null);
+    this.pending = /** @type {{a:number,b:number}|null} */ (null);
+    this.tags = /** @type {{x:number,y:number,w:number,h:number,o:any}[]} */ ([]);
+    this.w = 0;
+    this.hgt = 0;
+    this._bind();
+  }
+
+  /** @param {import('./model.js').Song} song */
+  setSong(song) {
+    this.song = song;
+    this.t0 = 0;
+    this.mic = [];
+    this.selected = null;
+    this.focus = null;
+    this.fitPitch();
+  }
+
+  fitPitch() {
+    const s = this.song;
+    if (!s) return;
+    this.gLo = Math.floor(s.gLo) - 2.5;
+    this.gHi = Math.ceil(s.gHi) + 2.5;
+    if (this.gHi - this.gLo < 14) {
+      const mid = (this.gHi + this.gLo) / 2;
+      this.gLo = mid - 7;
+      this.gHi = mid + 7;
+    }
+  }
+
+  // ------------------------------------------------------------- geometry
+
+  get plotW() { return Math.max(50, this.w - GUTTER); }
+  get plotH() { return Math.max(50, this.hgt - RULER - STRIP); }
+  get rowH() { return this.plotH / (this.gHi - this.gLo); }
+  get t1() { return this.t0 + this.plotW / this.pps; }
+  X = (/** @type {number} */ t) => GUTTER + (t - this.t0) * this.pps;
+  Y = (/** @type {number} */ g) => RULER + (this.gHi - g) * this.rowH;
+  timeAt(x) { return this.t0 + (x - GUTTER) / this.pps; }
+  gridAtY(y) { return this.gHi - (y - RULER) / this.rowH; }
+
+  clampT0() {
+    const s = this.song;
+    if (!s) return;
+    const span = this.plotW / this.pps;
+    this.t0 = Math.max(-span * 0.35, Math.min(s.duration - span * 0.3, this.t0));
+  }
+
+  zoom(factor, x = GUTTER + this.plotW * 0.35) {
+    const t = this.timeAt(x);
+    this.pps = Math.max(18, Math.min(1600, this.pps * factor));
+    this.t0 = t - (x - GUTTER) / this.pps;
+    this.clampT0();
+  }
+
+  centerOn(t, frac = 0.35) {
+    this.t0 = t - (this.plotW * frac) / this.pps;
+    this.clampT0();
+  }
+
+  /** Zoom and scroll so [a, b] fills most of the view. */
+  fitRange(a, b, pad = 0.18) {
+    const len = Math.max(0.2, b - a);
+    this.pps = Math.max(18, Math.min(1600, this.plotW / (len * (1 + 2 * pad))));
+    this.t0 = a - len * pad;
+    this.clampT0();
+  }
+
+  snapTime(t) {
+    const s = this.song;
+    if (!s || !this.snap) return t;
+    const arr = s.snaps;
+    let lo = 0;
+    let hi = arr.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid] < t) lo = mid + 1; else hi = mid;
+    }
+    let best = t;
+    let bestD = 8 / this.pps;
+    for (const i of [lo - 1, lo]) {
+      if (i >= 0 && i < arr.length && Math.abs(arr[i] - t) < bestD) { bestD = Math.abs(arr[i] - t); best = arr[i]; }
+    }
+    return best;
+  }
+
+  // -------------------------------------------------------------- pointer
+
+  _bind() {
+    const c = this.canvas;
+    const pos = (/** @type {PointerEvent|WheelEvent|MouseEvent} */ e) => {
+      const r = c.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    c.addEventListener('pointerdown', (e) => {
+      if (!this.song || e.button !== 0) return;
+      const p = pos(e);
+      c.setPointerCapture(e.pointerId);
+      const loop = this.engine.loop;
+      const near = (/** @type {number} */ t) => Math.abs(this.X(t) - p.x) < 7;
+      if (p.x < GUTTER) this.drag = { kind: 'pitch', y: p.y, lo: this.gLo, hi: this.gHi };
+      else if (loop && near(loop.a)) this.drag = { kind: 'edge', which: 'a' };
+      else if (loop && near(loop.b)) this.drag = { kind: 'edge', which: 'b' };
+      else if (e.altKey || e.shiftKey) this.drag = { kind: 'pan', x: p.x, t0: this.t0 };
+      else this.drag = { kind: 'select', x: p.x, y: p.y, t: this.timeAt(p.x), moved: false };
+    });
+    c.addEventListener('pointermove', (e) => {
+      const p = pos(e);
+      this.hover = p;
+      const d = this.drag;
+      if (!d || !this.song) { this._cursor(p); return; }
+      if (d.kind === 'pan') {
+        this.t0 = d.t0 - (p.x - d.x) / this.pps;
+        this.clampT0();
+        this.h.onUserScroll();
+      } else if (d.kind === 'pitch') {
+        const shift = (p.y - d.y) / this.rowH;
+        this.gLo = d.lo + shift;
+        this.gHi = d.hi + shift;
+      } else if (d.kind === 'edge') {
+        const loop = this.engine.loop;
+        if (!loop) return;
+        const t = this.snapTime(this.timeAt(p.x));
+        this.pending = d.which === 'a' ? { a: Math.min(t, loop.b - 0.08), b: loop.b }
+          : { a: loop.a, b: Math.max(t, loop.a + 0.08) };
+      } else if (d.kind === 'select') {
+        if (!d.moved && Math.abs(p.x - d.x) < 5) return;
+        d.moved = true;
+        const a = this.snapTime(d.t);
+        const b = this.snapTime(this.timeAt(p.x));
+        this.pending = { a: Math.min(a, b), b: Math.max(a, b) };
+      }
+    });
+    const end = (/** @type {PointerEvent} */ e) => {
+      const d = this.drag;
+      this.drag = null;
+      if (!d || !this.song) return;
+      const p = pos(e);
+      if (this.pending) {
+        const { a, b } = this.pending;
+        this.pending = null;
+        if (b - a >= 0.08) this.h.onLoop(a, b);
+        return;
+      }
+      if (d.kind === 'select' && !d.moved) {
+        const tag = this.tags.find((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
+        if (tag) this.h.onOrnament(tag.o);
+        else this.h.onSeek(Math.max(0, this.timeAt(p.x)));
+      }
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', () => { this.drag = null; this.pending = null; });
+    c.addEventListener('pointerleave', () => { this.hover = null; });
+    c.addEventListener('dblclick', (e) => {
+      const s = this.song;
+      if (!s) return;
+      const t = this.timeAt(pos(e).x);
+      const o = s.ornaments.find((x) => t >= x.t0 && t <= x.t1);
+      if (o) { this.h.onOrnament(o); return; }
+      const ph = s.phrases.find((x) => t >= x[0] && t <= x[1]);
+      if (ph) this.h.onLoop(ph[0], ph[1]);
+    });
+    c.addEventListener('wheel', (e) => {
+      if (!this.song) return;
+      e.preventDefault();
+      const p = pos(e);
+      if (e.ctrlKey || e.metaKey) {
+        this.zoom(Math.exp(-e.deltaY * 0.012), Math.max(GUTTER, p.x));
+      } else if (e.altKey) {
+        const g = this.gridAtY(p.y);
+        const f = Math.exp(e.deltaY * 0.004);
+        const span = Math.max(8, Math.min(48, (this.gHi - this.gLo) * f));
+        const k = (g - this.gLo) / (this.gHi - this.gLo);
+        this.gLo = g - k * span;
+        this.gHi = this.gLo + span;
+      } else {
+        const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        this.t0 += dx / this.pps;
+        this.clampT0();
+        this.h.onUserScroll();
+      }
+    }, { passive: false });
+  }
+
+  _cursor(p) {
+    const loop = this.engine.loop;
+    let cur = 'crosshair';
+    if (p.x < GUTTER) cur = 'ns-resize';
+    else if (loop && (Math.abs(this.X(loop.a) - p.x) < 7 || Math.abs(this.X(loop.b) - p.x) < 7)) cur = 'ew-resize';
+    else if (this.tags.some((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h)) cur = 'pointer';
+    this.canvas.style.cursor = cur;
+  }
+
+  // ----------------------------------------------------------------- draw
+
+  draw() {
+    const { ctx, w, h } = fitCanvas(this.canvas);
+    this.w = w;
+    this.hgt = h;
+    const s = this.song;
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, w, h);
+    if (!s) return;
+    const eng = this.engine;
+    const pos = eng.position();
+    const playing = eng.playing;
+    const cur = eng.current;
+    const loop = this.pending || eng.loop;
+    const loopLive = this.pending ? true : eng.loopOn;
+
+    // follow the playhead
+    if (playing && this.follow && !this.drag) {
+      const span = this.plotW / this.pps;
+      const region = this.focus || (eng.loopOn && eng.loop ? eng.loop : null);
+      if (region && (region.b - region.a) <= span * 0.92) {
+        if (region.a < this.t0 + span * 0.03 || region.b > this.t0 + span * 0.97) {
+          this.t0 = region.a - (span - (region.b - region.a)) / 2;
+        }
+      } else {
+        const target = pos - span * 0.35;
+        const diff = target - this.t0;
+        this.t0 += Math.abs(diff) * this.pps > 400 ? diff * 0.22 : diff;
+      }
+      this.clampT0();
+    }
+
+    const X = this.X;
+    const Y = this.Y;
+    const t0 = this.t0;
+    const t1 = this.t1;
+    const top = RULER;
+    const bottom = h - STRIP;
+    const rowH = this.rowH;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(GUTTER, 0, w - GUTTER, h);
+    ctx.clip();
+
+    drawLanes(ctx, s, Y, GUTTER, w, this.gLo, this.gHi, rowH);
+
+    // phrase gaps: silence is slightly darker
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    let prevEnd = 0;
+    for (const p of s.phrases) {
+      if (p[0] > t1) break;
+      if (p[0] > prevEnd && p[0] >= t0) ctx.fillRect(X(prevEnd), top, X(p[0]) - X(prevEnd), bottom - top);
+      prevEnd = p[1];
+    }
+    if (prevEnd < t1) ctx.fillRect(X(prevEnd), top, X(Math.min(t1, s.duration)) - X(prevEnd), bottom - top);
+
+    // beats
+    const beats = s.beats;
+    if (beats.length > 1) {
+      const gap = (beats[beats.length - 1] - beats[0]) / (beats.length - 1) * this.pps;
+      if (gap > 7) {
+        let i = lowerBound(beats, t0);
+        for (; i < beats.length && beats[i] <= t1; i++) {
+          const x = Math.round(X(beats[i])) + 0.5;
+          const acc = s.accents[i];
+          if (!acc && gap < 16) continue;
+          ctx.strokeStyle = acc ? 'rgba(250,249,245,0.16)' : 'rgba(250,249,245,0.06)';
+          ctx.beginPath();
+          ctx.moveTo(x, top);
+          ctx.lineTo(x, bottom);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // ornaments
+    this.tags = [];
+    ctx.font = `500 10.5px ${FONT}`;
+    let tagRight = -1e9;
+    for (const o of s.ornaments) {
+      if (o.t1 < t0) continue;
+      if (o.t0 > t1) break;
+      const x = X(o.t0);
+      const ww = Math.max(2, X(o.t1) - x);
+      const sel = this.selected === o;
+      ctx.fillStyle = rgba(C.amber, sel ? 0.2 : 0.085);
+      ctx.fillRect(x, top, ww, bottom - top);
+      if (sel) {
+        ctx.fillStyle = C.amber;
+        ctx.fillRect(x, top, ww, 2);
+      }
+      const label = ORNAMENT_INFO[o.type].label;
+      const tw = ctx.measureText(label).width + 12 + o.level * 5;
+      if (x > tagRight + 4 && this.pps > 40) {
+        const ty = top + 6;
+        ctx.fillStyle = sel ? C.amber : rgba(C.amber, 0.16);
+        roundRect(ctx, x, ty, tw, 17, 8.5);
+        ctx.fill();
+        ctx.fillStyle = sel ? C.bg : C.amber;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, x + 6, ty + 9);
+        for (let d = 0; d < o.level; d++) {
+          ctx.beginPath();
+          ctx.arc(x + tw - 6 - (o.level - 1 - d) * 5, ty + 8.5, 1.5, 0, 6.3);
+          ctx.fill();
+        }
+        this.tags.push({ x, y: ty, w: tw, h: 17, o });
+        tagRight = x + tw;
+      }
+    }
+
+    // held notes
+    const pillH = Math.max(5, Math.min(22, rowH * 0.74));
+    const labelPills = rowH >= 13;
+    ctx.font = `500 ${Math.max(9, Math.min(12, pillH * 0.62))}px ${FONT}`;
+    let ni = lowerBoundBy(s.notes, t0 - 30, 0);
+    for (; ni < s.notes.length; ni++) {
+      const n = s.notes[ni];
+      if (n[0] > t1) break;
+      if (n[1] < t0) continue;
+      const x = X(n[0]);
+      const ww = Math.max(2, X(n[1]) - x);
+      const y = Y(n[2]);
+      ctx.fillStyle = s.inScale(n[2]) ? 'rgba(250,249,245,0.13)' : rgba(C.amber, 0.22);
+      roundRect(ctx, x, y - pillH / 2, ww, pillH, Math.min(pillH / 2, 6));
+      ctx.fill();
+      if (labelPills && ww > 26) {
+        ctx.fillStyle = 'rgba(250,249,245,0.62)';
+        drawSwara(ctx, n[2] - s.saK, s.notation, s.saPc, x + 6, y, 'left');
+      }
+    }
+
+    // guide style overlay (what the synth will play, when it is not the exact line)
+    const stride = Math.max(1, Math.floor(0.6 / (this.pps * s.hop)));
+    if (this.showGuide && this.guideStyle > 0) {
+      strokeContour(ctx, s, X, Y, {
+        from: t0, to: t1, color: rgba(C.amber, 0.75), width: 1.5,
+        array: this.guideStyle === 1 ? s.steps : s.plain, stride,
+      });
+    }
+
+    // the singer's line
+    strokeContour(ctx, s, X, Y, { from: t0, to: t1, color: C.ink, width: 2, weakAlpha: 0.32, stride });
+    if (playing && cur.v && cur.tag !== 'response') {
+      strokeContour(ctx, s, X, Y, { from: pos - 0.3 * Math.max(0.4, eng.rate), to: pos, color: C.coral, width: 3.2 });
+    }
+
+    // your voice
+    if (this.mic.length) {
+      ctx.strokeStyle = C.teal;
+      ctx.fillStyle = C.teal;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      let last = null;
+      for (const m of this.mic) {
+        if (m.pos < t0 - 1 || m.pos > t1 + 1) { last = null; continue; }
+        const x = X(m.pos);
+        const y = Y(m.g);
+        if (last && m.pos - last.pos < 0.09 && m.pos > last.pos && Math.abs(m.g - last.g) < 2.5) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+        last = m;
+      }
+      ctx.stroke();
+    }
+
+    // ruler background (covers anything drawn above the top lane)
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(GUTTER, 0, w - GUTTER, top);
+
+    // loop region
+    if (loop) {
+      const xa = X(loop.a);
+      const xb = X(loop.b);
+      ctx.fillStyle = loopLive ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.18)';
+      if (xa > GUTTER) ctx.fillRect(GUTTER, top, xa - GUTTER, bottom - top);
+      if (xb < w) ctx.fillRect(xb, top, w - xb, bottom - top);
+      ctx.fillStyle = loopLive ? C.ink : C.soft;
+      ctx.fillRect(xa - 1, 0, 2, bottom);
+      ctx.fillRect(xb - 1, 0, 2, bottom);
+      ctx.fillStyle = loopLive ? rgba(C.coral, 0.9) : 'rgba(160,157,150,0.5)';
+      ctx.fillRect(xa, 0, xb - xa, 4);
+      for (const x of [xa, xb]) {
+        ctx.fillStyle = loopLive ? C.ink : C.soft;
+        roundRect(ctx, x - 4, 4, 8, 14, 3);
+        ctx.fill();
+      }
+    }
+
+    // ruler ticks
+    const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60].find((v) => v * this.pps >= 64) || 60;
+    ctx.font = `400 10px ${MONO}`;
+    ctx.fillStyle = C.soft;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (let t = Math.max(0, Math.ceil(t0 / step) * step); t <= Math.min(t1, s.duration); t += step) {
+      const x = Math.round(X(t)) + 0.5;
+      ctx.strokeStyle = 'rgba(250,249,245,0.18)';
+      ctx.beginPath();
+      ctx.moveTo(x, top - 6);
+      ctx.lineTo(x, top);
+      ctx.stroke();
+      ctx.fillText(fmtTime(t + 1e-6, step < 1), x + 4, top - 10);
+    }
+
+    // sargam strip
+    ctx.fillStyle = C.gutter;
+    ctx.fillRect(GUTTER, bottom, w - GUTTER, STRIP);
+    ctx.strokeStyle = 'rgba(250,249,245,0.08)';
+    ctx.beginPath();
+    ctx.moveTo(GUTTER, bottom + 0.5);
+    ctx.lineTo(w, bottom + 0.5);
+    ctx.stroke();
+    for (const o of s.ornaments) {
+      if (o.t1 < t0) continue;
+      if (o.t0 > t1) break;
+      ctx.fillStyle = rgba(C.amber, this.selected === o ? 0.9 : 0.45);
+      ctx.fillRect(X(o.t0), bottom + STRIP - 5, Math.max(2, X(o.t1) - X(o.t0)), 2);
+    }
+    ctx.font = `500 12.5px ${FONT}`;
+    let right = -1e9;
+    ni = lowerBoundBy(s.notes, t0 - 30, 0);
+    for (; ni < s.notes.length; ni++) {
+      const n = s.notes[ni];
+      if (n[0] > t1) break;
+      if (n[1] < t0) continue;
+      const x = X(n[0]);
+      if (x < right + 5) continue;
+      const active = pos >= n[0] && pos < n[1];
+      ctx.fillStyle = active ? C.coral : s.inScale(n[2]) ? 'rgba(250,249,245,0.78)' : C.amber;
+      right = x + drawSwara(ctx, n[2] - s.saK, s.notation, s.saPc, x, bottom + STRIP / 2 - 2, 'left');
+    }
+
+    // playhead
+    const ghost = cur.tag === 'response';
+    const px = X(pos);
+    if (px >= GUTTER - 2 && px <= w + 2) {
+      ctx.fillStyle = ghost ? C.teal : C.coral;
+      ctx.fillRect(Math.round(px) - 1, 0, 2, h);
+      const g = s.gridAt(pos);
+      if (g > 0 && !ghost) {
+        const y = Y(g);
+        ctx.fillStyle = rgba(C.coral, 0.25);
+        ctx.beginPath();
+        ctx.arc(px, y, 10, 0, 6.3);
+        ctx.fill();
+        ctx.fillStyle = C.coral;
+        ctx.beginPath();
+        ctx.arc(px, y, 4.5, 0, 6.3);
+        ctx.fill();
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    // hover read-out
+    const hv = this.hover;
+    if (hv && !this.drag && hv.x > GUTTER && hv.y > top && hv.y < bottom) {
+      const t = this.timeAt(hv.x);
+      const g = s.gridAt(t);
+      ctx.strokeStyle = 'rgba(250,249,245,0.2)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(hv.x) + 0.5, top);
+      ctx.lineTo(Math.round(hv.x) + 0.5, bottom);
+      ctx.stroke();
+      const k = Math.round(g > 0 ? g : this.gridAtY(hv.y));
+      const cents = g > 0 ? Math.round((g - k) * 100) : null;
+      const text = `${fmtTime(Math.max(0, t), true)}   ${s.name(k)}${cents === null ? '' : `  ${cents >= 0 ? '+' : '−'}${Math.abs(cents)}¢`}`;
+      ctx.font = `500 11px ${FONT}`;
+      const tw = ctx.measureText(text).width + 16;
+      const bx = Math.min(w - tw - 6, hv.x + 12);
+      const by = Math.max(top + 28, (g > 0 ? Y(g) : hv.y) - 30);
+      ctx.fillStyle = C.raised;
+      roundRect(ctx, bx, by, tw, 22, 6);
+      ctx.fill();
+      ctx.fillStyle = C.ink;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, bx + 8, by + 11.5);
+      if (g > 0) {
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        ctx.arc(hv.x, Y(g), 3, 0, 6.3);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // gutter with swara names
+    ctx.fillStyle = C.gutter;
+    ctx.fillRect(0, 0, GUTTER, h);
+    ctx.strokeStyle = 'rgba(250,249,245,0.08)';
+    ctx.beginPath();
+    ctx.moveTo(GUTTER - 0.5, 0);
+    ctx.lineTo(GUTTER - 0.5, h);
+    ctx.stroke();
+    const fs = Math.max(9, Math.min(13, rowH * 0.78));
+    ctx.font = `500 ${fs}px ${FONT}`;
+    const nowK = Math.round(s.gridAt(pos));
+    for (let k = Math.ceil(this.gLo); k <= Math.floor(this.gHi); k++) {
+      const y = Y(k);
+      if (y < top + 6 || y > bottom - 6) continue;
+      const inScale = s.inScale(k);
+      if (!inScale && rowH < 15) continue;
+      const lit = playing && k === nowK && !ghost;
+      ctx.fillStyle = lit ? C.coral : inScale ? C.ink : 'rgba(160,157,150,0.55)';
+      drawSwara(ctx, k - s.saK, s.notation, s.saPc, GUTTER - 12, y, 'right');
+    }
+
+    // "now" read-out: the swara being sung, large
+    this._drawNow(ctx, s, pos, w, ghost);
+  }
+
+  _drawNow(ctx, s, pos, w, ghost) {
+    const g = s.gridAt(pos);
+    const bw = 104;
+    const bx = w - bw - 14;
+    const by = RULER + 12;
+    ctx.fillStyle = 'rgba(37,35,32,0.9)';
+    roundRect(ctx, bx, by, bw, 58, 12);
+    ctx.fill();
+    if (g <= 0 || ghost) {
+      ctx.fillStyle = 'rgba(160,157,150,0.5)';
+      ctx.font = `500 30px ${SERIF}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('–', bx + bw / 2, by + 24);
+      return;
+    }
+    const k = Math.round(g);
+    ctx.fillStyle = C.ink;
+    ctx.font = `500 30px ${SERIF}`;
+    drawSwara(ctx, k - s.saK, s.notation, s.saPc, bx + bw / 2, by + 24, 'center');
+    // cents meter: centre = in tune
+    const cents = (g - k) * 100;
+    const mx = bx + 14;
+    const mw = bw - 28;
+    const my = by + 47;
+    ctx.fillStyle = 'rgba(250,249,245,0.12)';
+    ctx.fillRect(mx, my, mw, 2);
+    ctx.fillStyle = 'rgba(250,249,245,0.4)';
+    ctx.fillRect(mx + mw / 2 - 0.5, my - 3, 1, 8);
+    ctx.fillStyle = Math.abs(cents) < 20 ? C.teal : C.amber;
+    ctx.beginPath();
+    ctx.arc(mx + mw / 2 + (cents / 50) * (mw / 2), my + 1, 3.5, 0, 6.3);
+    ctx.fill();
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+export { roundRect };
+
+/** First index with arr[i] >= v. */
+function lowerBound(arr, v) {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] < v) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+/** First index with rows[i][col] >= v. */
+function lowerBoundBy(rows, v, col) {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid][col] < v) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+// ---------------------------------------------------------------------------
+
+export class Minimap {
+  /**
+   * @param {HTMLCanvasElement} canvas @param {import('./engine.js').Engine} engine
+   * @param {View} view @param {{onSeek:(t:number)=>void, onUserScroll:()=>void}} handlers
+   */
+  constructor(canvas, engine, view, handlers) {
+    this.canvas = canvas;
+    this.engine = engine;
+    this.view = view;
+    this.h = handlers;
+    /** @type {import('./model.js').Song|null} */
+    this.song = null;
+    this.cache = /** @type {HTMLCanvasElement|null} */ (null);
+    this.cacheKey = '';
+    let dragging = false;
+    let moved = false;
+    const at = (/** @type {PointerEvent} */ e) => {
+      const r = canvas.getBoundingClientRect();
+      return ((e.clientX - r.left) / r.width) * (this.song ? this.song.duration : 0);
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!this.song) return;
+      dragging = true;
+      moved = false;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      moved = true;
+      this.view.centerOn(at(e), 0.5);
+      this.h.onUserScroll();
+    });
+    canvas.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      if (!moved) this.h.onSeek(at(e));
+    });
+  }
+
+  setSong(song) { this.song = song; this.cacheKey = ''; }
+
+  invalidate() { this.cacheKey = ''; }
+
+  _render(w, h) {
+    const s = /** @type {import('./model.js').Song} */ (this.song);
+    const dpr = window.devicePixelRatio || 1;
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    const ctx = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const lo = s.gLo - 1;
+    const hi = s.gHi + 1;
+    const X = (/** @type {number} */ t) => (t / s.duration) * w;
+    const Y = (/** @type {number} */ g) => 4 + (1 - (g - lo) / (hi - lo)) * (h - 10);
+    // Sa line
+    ctx.fillStyle = rgba(C.coral, 0.35);
+    for (let k = s.saK - 12; k <= s.saK + 24; k += 12) if (k > lo && k < hi) ctx.fillRect(0, Math.round(Y(k)), w, 1);
+    // contour: min and max per pixel column
+    ctx.fillStyle = 'rgba(250,249,245,0.55)';
+    const per = s.f0.length / w;
+    for (let x = 0; x < w; x++) {
+      let mn = 1e9;
+      let mx = -1e9;
+      const a = Math.floor(x * per);
+      const b = Math.min(s.f0.length, Math.floor((x + 1) * per));
+      for (let i = a; i < b; i++) {
+        const m = s.f0[i];
+        if (m > 0) { if (m < mn) mn = m; if (m > mx) mx = m; }
+      }
+      if (mx > 0) {
+        const y1 = Y(mx - s.tuning);
+        const y2 = Y(mn - s.tuning);
+        ctx.fillRect(x, y1, 1, Math.max(1.5, y2 - y1));
+      }
+    }
+    // ornaments along the bottom, taller = harder
+    for (const o of s.ornaments) {
+      ctx.fillStyle = rgba(C.amber, 0.35 + 0.13 * o.level);
+      ctx.fillRect(X(o.t0), h - 1 - o.level * 1.6, Math.max(1.5, X(o.t1) - X(o.t0)), o.level * 1.6);
+    }
+    return c;
+  }
+
+  draw() {
+    const { ctx, w, h } = fitCanvas(this.canvas);
+    ctx.fillStyle = C.gutter;
+    ctx.fillRect(0, 0, w, h);
+    const s = this.song;
+    if (!s || w < 10) return;
+    const key = `${s.id}:${w}:${h}:${s.saK}`;
+    if (key !== this.cacheKey) {
+      this.cache = this._render(w, h);
+      this.cacheKey = key;
+    }
+    if (this.cache) ctx.drawImage(this.cache, 0, 0, w, h);
+    const X = (/** @type {number} */ t) => (t / s.duration) * w;
+    const eng = this.engine;
+    if (eng.loop) {
+      ctx.fillStyle = rgba(C.coral, eng.loopOn ? 0.3 : 0.14);
+      ctx.fillRect(X(eng.loop.a), 0, Math.max(2, X(eng.loop.b) - X(eng.loop.a)), h);
+    }
+    for (const b of s.bookmarks) {
+      ctx.fillStyle = C.teal;
+      ctx.fillRect(X(b.a), 0, Math.max(2, X(b.b) - X(b.a)), 2);
+    }
+    const v = this.view;
+    const xa = Math.max(0, X(v.t0));
+    const xb = Math.min(w, X(v.t1));
+    ctx.fillStyle = 'rgba(250,249,245,0.09)';
+    ctx.fillRect(xa, 0, xb - xa, h);
+    ctx.strokeStyle = 'rgba(250,249,245,0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(xa + 0.5, 0.5, Math.max(2, xb - xa - 1), h - 1);
+    ctx.fillStyle = C.coral;
+    ctx.fillRect(Math.round(X(eng.position())) - 1, 0, 2, h);
+  }
+}

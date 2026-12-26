@@ -1,0 +1,181 @@
+// @ts-check
+// One analysed song plus the listener's corrections (Sa, beat grid, bookmarks).
+//
+// Pitch units used across the player:
+//   midi   absolute MIDI number (what was sung)
+//   grid   midi - tuning: integers fall exactly on the song's own semitones
+//   semi   grid - saK: semitones above Sa, which is what a swara is
+
+import { describeScale, mod12, swaraText } from './swara.js';
+
+export class Song {
+  /**
+   * @param {any} a decoded analysis (see store.decodeAnalysis)
+   * @param {any} user saved corrections
+   * @param {any[]} scales
+   */
+  constructor(a, user, scales) {
+    this.a = a;
+    this.id = a.id;
+    this.title = user.title || a.title;
+    this.duration = a.duration;
+    this.hop = a.hop;
+    this.f0 = /** @type {Float32Array} */ (a.f0);
+    this.steps = /** @type {Float32Array} */ (a.steps);
+    this.plain = /** @type {Float32Array} */ (a.plain);
+    this.energy = /** @type {Float32Array} */ (a.energy);
+    this.weak = /** @type {Uint8Array} */ (a.weak);
+    this.notes = /** @type {number[][]} */ (a.notes);
+    this.ornaments = /** @type {any[]} */ (a.ornaments);
+    this.ornaments.forEach((o, i) => { o.index = i; });
+    this.phrases = /** @type {number[][]} */ (a.phrases);
+    this.anchors = /** @type {any[][]} */ (a.anchors);
+    this.tuning = a.tuningSemis;
+    this.scales = scales;
+    this.autoSaK = Math.round(a.tonic.midi - this.tuning);
+    this.saK = Number.isFinite(user.saK) ? user.saK : this.autoSaK;
+    this.transpose = user.transpose || 0;
+    this.bpmMul = user.bpmMul || 1;
+    this.cycle = user.cycle || 4;
+    this.beatOffset = user.beatOffset || 0;
+    this.beatPhase = user.beatPhase || 0;
+    /** @type {{name:string,a:number,b:number}[]} */
+    this.bookmarks = user.bookmarks || [];
+    this.notation = 'hindustani';
+    this._derive();
+    // every place a loop edge may snap to
+    const snaps = new Set();
+    for (const p of this.phrases) { snaps.add(p[0]); snaps.add(p[1]); }
+    for (const n of this.notes) { snaps.add(n[0]); snaps.add(n[1]); }
+    for (const o of this.ornaments) { snaps.add(o.t0); snaps.add(o.t1); snaps.add(o.c0); snaps.add(o.c1); }
+    this.snaps = Float64Array.from([...snaps].sort((x, y) => x - y));
+    // pitch range actually sung, on the grid
+    this.gLo = a.range[0] - this.tuning;
+    this.gHi = a.range[1] - this.tuning;
+  }
+
+  _derive() {
+    this.saPc = mod12(this.saK);
+    this.saMidi = this.saK + this.tuning;
+    this.scale = describeScale(this.a.pc_seconds, this.saPc, this.scales);
+    // The detected beats, re-spaced by the listener's correction: `step` detected
+    // beats per shown beat (2 = half tempo, 1.5 = two-thirds, 0.5 = double...).
+    const base = /** @type {number[]} */ (this.a.tempo.beats || []);
+    const step = 1 / this.bpmMul;
+    let times = base;
+    if (base.length > 1 && (this.bpmMul !== 1 || this.beatPhase)) {
+      times = [];
+      const phase = ((this.beatPhase % step) + step) % step;
+      for (let k = 0; ; k++) {
+        const x = phase + k * step;
+        if (x > base.length - 1 + 1e-9) break;
+        const i = Math.min(base.length - 2, Math.floor(x));
+        times.push(base[i] + (base[i + 1] - base[i]) * (x - i));
+      }
+    }
+    this.beats = times;
+    const c = this.cycle;
+    this.accents = times.map((_, i) => (((i - this.beatOffset) % c) + c) % c === 0);
+    this.bpm = (this.a.tempo.bpm || 0) * this.bpmMul;
+  }
+
+  /** Frequency of Sa in Hz, before transposition. */
+  get saHz() { return 440 * Math.pow(2, (this.saMidi - 69) / 12); }
+
+  /** @param {number} pc pitch class on the tuned grid */
+  setSaPc(pc) {
+    // keep Sa in the octave that best fits the singing
+    const mid = (this.gLo + this.gHi) / 2;
+    let best = this.saK;
+    let bestD = 1e9;
+    for (let k = pc; k < 100; k += 12) {
+      const d = Math.abs(mid - (k + 6));
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    this.saK = best;
+    this._derive();
+  }
+
+  /** @param {{bpmMul?:number, cycle?:number, beatOffset?:number}} change */
+  setBeatGrid({ bpmMul, cycle, beatOffset }) {
+    if (bpmMul !== undefined && bpmMul !== this.bpmMul) { this.bpmMul = bpmMul; this.beatPhase = 0; }
+    if (cycle !== undefined) this.cycle = cycle;
+    if (beatOffset !== undefined) this.beatOffset = beatOffset;
+    this._derive();
+  }
+
+  /** Make the beat nearest to time t the first beat of the cycle. */
+  setBeatOneAt(t) {
+    const base = /** @type {number[]} */ (this.a.tempo.beats || []);
+    if (base.length < 2) return;
+    // where t falls, counted in detected beats
+    let i = 0;
+    while (i < base.length - 2 && base[i + 1] <= t) i++;
+    const x = i + (t - base[i]) / (base[i + 1] - base[i]);
+    // the grid may also be moved by half a detected beat, for a tracker that locked on to the off-beats
+    const step = 1 / this.bpmMul;
+    const res = Math.min(step, 0.5);
+    const snapped = Math.max(0, Math.round(x / res) * res);
+    this.beatPhase = ((snapped % step) + step) % step;
+    this.beatOffset = Math.round((snapped - this.beatPhase) / step) % this.cycle;
+    this._derive();
+  }
+
+  /** Pitch (grid units, 0 if unvoiced) at time t. */
+  gridAt(t) {
+    const f = t / this.hop;
+    const i = Math.floor(f);
+    if (i < 0 || i + 1 >= this.f0.length) return 0;
+    const m0 = this.f0[i];
+    const m1 = this.f0[i + 1];
+    if (m0 <= 0) return 0;
+    return (m1 > 0 ? m0 + (m1 - m0) * (f - i) : m0) - this.tuning;
+  }
+
+  inScale(k) { return this.scale.inScale[mod12(k - this.saK)]; }
+
+  /** Plain-text swara for a grid pitch. */
+  name(grid) { return swaraText(Math.round(grid) - this.saK, this.notation, this.saPc); }
+
+  /** Anchors (turning points and held notes) between two times. */
+  anchorsBetween(a, b) {
+    return this.anchors.filter((x) => x[0] >= a && x[0] <= b);
+  }
+
+  /** Written notation for an ornament or any list of anchor points. */
+  notate(points) {
+    const out = [];
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i][1];
+      if (i > 0) out.push(p > points[i - 1][1] + 0.3 ? '↗' : p < points[i - 1][1] - 0.3 ? '↘' : '→');
+      out.push(this.name(p));
+    }
+    return out.join(' ');
+  }
+
+  /** Sargam for the held notes between two times, phrase breaks as commas. */
+  notateRange(a, b) {
+    const parts = [];
+    let lastEnd = -1;
+    for (const n of this.notes) {
+      if (n[1] < a || n[0] > b) continue;
+      if (lastEnd >= 0 && n[0] - lastEnd > 0.35) parts.push(',');
+      parts.push(this.name(n[2]));
+      lastEnd = n[1];
+    }
+    return parts.join(' ').replace(/ ,/g, ',');
+  }
+
+  userData() {
+    return {
+      title: this.title !== this.a.title ? this.title : undefined,
+      saK: this.saK !== this.autoSaK ? this.saK : undefined,
+      transpose: this.transpose || undefined,
+      bpmMul: this.bpmMul !== 1 ? this.bpmMul : undefined,
+      cycle: this.cycle !== 4 ? this.cycle : undefined,
+      beatOffset: this.beatOffset || undefined,
+      beatPhase: this.beatPhase || undefined,
+      bookmarks: this.bookmarks.length ? this.bookmarks : undefined,
+    };
+  }
+}
