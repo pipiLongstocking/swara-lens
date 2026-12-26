@@ -1,0 +1,21 @@
+{
+  "_comment": "Seven-note parent scales as semitones above Sa. Shared by the analyser (Python) and the player (JS).",
+  "scales": [
+    {"semis": [0, 2, 4, 5, 7, 9, 11], "thaat": "Bilawal", "mela": "Shankarabharanam", "western": "Major"},
+    {"semis": [0, 2, 4, 6, 7, 9, 11], "thaat": "Kalyan", "mela": "Kalyani", "western": "Lydian"},
+    {"semis": [0, 2, 4, 5, 7, 9, 10], "thaat": "Khamaj", "mela": "Harikambhoji", "western": "Mixolydian"},
+    {"semis": [0, 2, 3, 5, 7, 9, 10], "thaat": "Kafi", "mela": "Kharaharapriya", "western": "Dorian"},
+    {"semis": [0, 2, 3, 5, 7, 8, 10], "thaat": "Asavari", "mela": "Natabhairavi", "western": "Natural minor"},
+    {"semis": [0, 1, 3, 5, 7, 8, 10], "thaat": "Bhairavi", "mela": "Hanumatodi", "western": "Phrygian"},
+    {"semis": [0, 1, 4, 5, 7, 8, 11], "thaat": "Bhairav", "mela": "Mayamalavagowla", "western": "Double harmonic"},
+    {"semis": [0, 1, 4, 6, 7, 8, 11], "thaat": "Poorvi", "mela": "Kamavardhini", "western": ""},
+    {"semis": [0, 1, 4, 6, 7, 9, 11], "thaat": "Marwa", "mela": "Gamanashrama", "western": ""},
+    {"semis": [0, 1, 3, 6, 7, 8, 11], "thaat": "Todi", "mela": "Shubhapantuvarali", "western": ""},
+    {"semis": [0, 2, 3, 5, 7, 8, 11], "thaat": "Kirwani scale", "mela": "Keeravani", "western": "Harmonic minor"},
+    {"semis": [0, 2, 3, 5, 7, 9, 11], "thaat": "Patdeep scale", "mela": "Gourimanohari", "western": "Melodic minor"},
+    {"semis": [0, 2, 4, 5, 7, 8, 10], "thaat": "Charukeshi scale", "mela": "Charukesi", "western": "Major-minor"},
+    {"semis": [0, 2, 4, 5, 7, 8, 11], "thaat": "Nat Bhairav scale", "mela": "Sarasangi", "western": "Harmonic major"},
+    {"semis": [0, 1, 4, 5, 7, 9, 10], "thaat": "Ahir Bhairav scale", "mela": "Chakravakam", "western": ""},
+    {"semis": [0, 1, 4, 5, 7, 8, 10], "thaat": "Basant Mukhari scale", "mela": "Vakulabharanam", "western": "Phrygian dominant"}
+  ]
+}

@@ -1,0 +1,160 @@
+"""Run the whole analysis on one song and write its bundle.
+
+A bundle is a folder with:
+    vocals.flac     isolated voice (mono)
+    backing.flac    everything else (stereo)
+    analysis.json   pitch contour, Sa, scale, tempo, notes, ornaments
+    meta.json       small summary for the library list
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import time
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from . import HOP, SR, __version__
+from . import tonic as tonic_mod
+from .audio_io import load_audio, tag_title, write_flac
+from .pitch import bleed_mask, frame_energy_db, track_pitch
+from .rhythm import estimate_beats
+from .transcribe import transcribe
+
+Progress = Callable[[str, float], None]
+
+# (stage name shown to the user, share of total time)
+STAGES = [("Reading audio", 0.02), ("Separating the voice", 0.45),
+          ("Tracking pitch", 0.33), ("Finding Sa, beats and ornaments", 0.15),
+          ("Saving", 0.05)]
+
+
+def song_id(path: Path) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", path.stem.lower()).strip("-")[:48].strip("-") or "song"
+    digest = hashlib.sha1(path.read_bytes()).hexdigest()[:6]
+    return f"{slug}-{digest}"
+
+
+def nice_title(path: Path) -> str:
+    return tag_title(path) or re.sub(r"\s+", " ", path.stem.replace("_", " ")).strip()
+
+
+def _b64(arr: np.ndarray) -> str:
+    return base64.b64encode(np.ascontiguousarray(arr).tobytes()).decode("ascii")
+
+
+def _pack_midi(m: np.ndarray) -> str:
+    """MIDI * 100 as little-endian int16; 0 means unvoiced."""
+    return _b64(np.where(np.isnan(m), 0, np.round(m * 100)).astype("<i2"))
+
+
+def analyse_stems(vocals: np.ndarray, backing: np.ndarray, sr: int = SR,
+                  progress: Callable[[str, float], None] | None = None) -> dict:
+    """Everything after separation. `vocals` mono, `backing` [2, T]."""
+    import librosa
+
+    report = progress or (lambda _s, _f: None)
+    pitch = track_pitch(vocals, sr, HOP, lambda f: report("pitch", f))
+    midi = pitch["midi"]
+    # forget pitch that is only an instrument leaking into the vocal stem
+    backing_db = frame_energy_db(backing.mean(axis=0), sr, len(midi), HOP)
+    midi[bleed_mask(midi, pitch["energy_db"][:len(midi)], backing_db, HOP)] = np.nan
+
+    report("notes", 0.0)
+    back22 = librosa.resample(backing.mean(axis=0), orig_sr=sr, target_sr=22050,
+                              res_type="soxr_hq")
+    tuning = tonic_mod.tuning_offset(back22, 22050)
+    report("notes", 0.25)
+    tr = transcribe(midi, HOP, tuning, pitch["weak"])
+    chroma = tonic_mod.backing_chroma(back22, 22050, tuning)
+    report("notes", 0.6)
+    tonic = tonic_mod.estimate_tonic(tr["notes"], tr["phrases"], midi, chroma, tuning)
+    hist = tonic_mod.note_histogram(tr["notes"])
+    scale = tonic_mod.describe_scale(hist, tonic["pc"])
+    tempo = estimate_beats(back22, 22050)
+    report("notes", 1.0)
+
+    voiced = midi[~np.isnan(midi)]
+    lo, hi = (np.percentile(voiced, [1, 99]) if len(voiced) else (48.0, 72.0))
+    energy = np.clip((pitch["energy_db"] + 70.0) / 70.0, 0, 1)
+    n = len(midi)
+    return {
+        "version": 1,
+        "analyser": __version__,
+        "duration": round(len(vocals) / sr, 3),
+        "sr": sr,
+        "hop": HOP,
+        "frames": n,
+        "pitch": {
+            "f0": _pack_midi(midi),
+            "steps": _pack_midi(tr["steps"]),
+            "plain": _pack_midi(tr["plain"]),
+            "conf": _b64(np.round(np.clip(pitch["clarity"][:n], 0, 1) * 255).astype(np.uint8)),
+            "weak": _b64(pitch["weak"][:n].astype(np.uint8)),
+            "energy": _b64(np.round(energy[:n] * 255).astype(np.uint8)),
+        },
+        "tuning": round(tuning * 100, 1),            # cents away from A440
+        "tonic": tonic,
+        "pc_seconds": [round(float(x), 3) for x in hist],
+        "scale": scale,
+        "tempo": tempo,
+        "range": [round(float(lo), 2), round(float(hi), 2)],
+        "phrases": tr["phrases"],
+        "notes": tr["notes"],
+        "anchors": tr["anchors"],
+        "ornaments": tr["ornaments"],
+    }
+
+
+def write_bundle(out_dir: Path, vocals: np.ndarray, backing: np.ndarray, analysis: dict,
+                 title: str, source_name: str, sid: str) -> dict:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_flac(out_dir / "vocals.flac", vocals)
+    write_flac(out_dir / "backing.flac", backing)
+    analysis = {"id": sid, "title": title, **analysis}
+    (out_dir / "analysis.json").write_text(json.dumps(analysis, separators=(",", ":")))
+    sa_pc = analysis["tonic"]["pc"]
+    meta = {
+        "id": sid, "title": title, "source": source_name,
+        "duration": analysis["duration"], "created": int(time.time()),
+        "bpm": analysis["tempo"]["bpm"],
+        "sa": tonic_mod.NOTE_NAMES[sa_pc], "scale": analysis["scale"]["thaat"],
+        "ornaments": len(analysis["ornaments"]),
+    }
+    (out_dir / "meta.json").write_text(json.dumps(meta, indent=1))
+    return meta
+
+
+def analyse_file(src: str | Path, library: str | Path, progress: Progress | None = None,
+                 title: str | None = None, sid: str | None = None) -> dict:
+    """Analyse an audio file into `library/<id>/` and return its meta."""
+    from .separate import separate
+
+    src = Path(src)
+    report = progress or (lambda _s, _f: None)
+    starts = np.cumsum([0.0] + [w for _, w in STAGES])
+
+    def stage(i: int):
+        return lambda f: report(STAGES[i][0], float(starts[i] + STAGES[i][1] * np.clip(f, 0, 1)))
+
+    stage(0)(0.0)
+    mix = load_audio(src, SR)
+    sid = sid or song_id(src)
+    stage(1)(0.0)
+    vocals2, backing = separate(mix, SR, stage(1))
+    vocals = vocals2.mean(axis=0)
+    del vocals2, mix
+
+    def inner(name: str, f: float) -> None:
+        stage(2 if name == "pitch" else 3)(f)
+
+    analysis = analyse_stems(vocals, backing, SR, inner)
+    stage(4)(0.0)
+    meta = write_bundle(Path(library) / sid, vocals, backing, analysis,
+                        title or nice_title(src), src.name, sid)
+    stage(4)(1.0)
+    return meta

@@ -1,0 +1,21 @@
+# Songs you analyse stay on your machine. Never commit audio you don't own.
+library/
+*.mp3
+*.m4a
+*.wav
+*.aac
+*.ogg
+!demo/*.flac
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node (only used for the optional type check)
+node_modules/
+
+# OS / editors
+.DS_Store
+.claude/
