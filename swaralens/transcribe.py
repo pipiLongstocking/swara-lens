@@ -8,7 +8,7 @@ Vocabulary
 swara    the voice counts as staying on a swara until it has moved STAY
          semitones away from it. Vibrato, wobble and small pulls towards a
          neighbour are therefore part of the swara they decorate, not notes
-         of their own.
+         of their own. They are still drawn: only the naming ignores them.
 anchor   a point the melody aims at: either a *plateau* (the voice settles on
          a swara) or a *turn* (it reaches a swara and comes straight back).
          An ornament is fully described by the anchors it passes through.
@@ -28,20 +28,27 @@ from . import HOP
 from .pitch import _runs
 
 STAY = 0.7             # semitones the voice must move before it has left a swara
-DEAD = 0.45            # wobble this close to a held swara is drawn as a flat line
 FLAT_BAND = 0.5        # semitones a settled stretch may span
 FLAT_DRIFT = 0.3       # max net drift across it (rejects slow glides)
 NOTE_MIN = 0.04        # seconds the voice must settle for a swara to be a note
 EDGE_MIN = 0.10        # ... at the start or end of a syllable (scoops, fall-offs)
+OPEN_MIN = 0.06        # ... when it is the first thing sung after a silence
 ALONE_MIN = 0.06       # ... when it is the whole syllable
 SOFT_MIN = 0.15        # a weak stretch this long is soft singing, not a consonant
 REST_DUR = 0.14        # seconds: plateau long enough to count as a held note
-TOUCH_MIN = 0.025      # seconds a turn must last
-SPIKE_WIDTH = 0.04     # seconds: an out-and-back narrower than this is not sung
+SPIKE_WIDTH = 0.04     # seconds: an out-and-back this narrow on a consonant is not sung
+GLITCH_WIDTH = 0.02    # seconds: ... and one this narrow is not sung anywhere
 SPIKE_HEIGHT = 0.6     # semitones
+DWELL = 0.11           # seconds: staying this long at one end of a swing is a note
+CONSONANT_MAX = 0.2    # seconds: longest detour a consonant can cause
+LATE = 0.12            # seconds a phrase may run before its first swara is named
 TURN_DELTA = 0.4       # semitones of reversal needed to call a turn
 VIBRATO_AMP = 0.75     # semitones either side: wider than this is andolan / gamak
+VIBRATO_RATE = 4.5     # cycles a second: slower swings are sung on purpose
+PULL_AMP = 0.45        # swings this small never reach a neighbour, at any speed
+LINE_WINDOW = 0.045    # seconds: the drawn line is smoothed over this much
 PHRASE_GAP = 0.35      # seconds of silence that separates phrases
+OPEN_GAP = 0.08        # seconds of silence after which the voice is starting afresh
 
 
 @dataclass
@@ -115,30 +122,32 @@ def _plateau_scan(x, band, drift, min_len):
     return starts[:count], ends[:count]
 
 
-def despike(x: np.ndarray, hop: float) -> np.ndarray:
-    """Bridge out-and-back jumps too quick for a voice to have sung them.
+def despike(x: np.ndarray, hop: float, weak: np.ndarray | None = None) -> np.ndarray:
+    """Bridge out-and-back jumps that a voice did not sing.
 
-    These are consonants and tracking slips. Only the spike itself is replaced,
-    so fast but real ornaments keep their full height.
+    These are consonants and tracking slips: very narrow spikes anywhere, and
+    slightly wider ones where the frames are flagged as consonants. A quick
+    touch on a clearly sung vowel is left alone, at its full height.
     """
     from scipy.signal import find_peaks, peak_widths
 
     x = x.copy()
-    width = SPIKE_WIDTH / hop
     for _ in range(2):
         found = False
         for sign in (1.0, -1.0):
             y = sign * x
-            peaks, _props = find_peaks(y, prominence=SPIKE_HEIGHT, width=(None, width),
-                                       rel_height=0.5)
+            peaks, _props = find_peaks(y, prominence=SPIKE_HEIGHT,
+                                       width=(None, SPIKE_WIDTH / hop), rel_height=0.5)
             if not len(peaks):
                 continue
-            found = True
+            half = peak_widths(y, peaks, rel_height=0.5)[0] * hop
             _w, _h, left, right = peak_widths(y, peaks, rel_height=0.9)
-            for lo, hi in zip(left, right):
+            for pk, wd, lo, hi in zip(peaks, half, left, right):
                 i0, i1 = max(0, int(np.floor(lo))), min(len(x) - 1, int(np.ceil(hi)))
-                if i1 - i0 >= 2:
+                on_consonant = weak is not None and bool(weak[max(0, pk - 2):pk + 3].any())
+                if i1 - i0 >= 2 and (wd <= GLITCH_WIDTH or on_consonant):
                     x[i0:i1 + 1] = np.linspace(x[i0], x[i1], i1 - i0 + 1)
+                    found = True
         if not found:
             break
     return x
@@ -155,13 +164,6 @@ def _quantise(x, stay):
             k = np.floor(x[i] + 0.5)
         q[i] = int(k)
     return q
-
-
-def _dead_zone(d: np.ndarray) -> np.ndarray:
-    """Squash deviations under DEAD to zero, leave those over STAY alone."""
-    a = np.abs(d)
-    mid = (a - DEAD) * STAY / (STAY - DEAD)
-    return np.sign(d) * np.where(a <= DEAD, 0.0, np.where(a >= STAY, a, mid))
 
 
 def zigzag(x: np.ndarray, delta: float = TURN_DELTA) -> list[int]:
@@ -258,6 +260,47 @@ def _flat_core(x: np.ndarray, hop: float) -> tuple[int, int] | None:
     return int(starts[j]), int(ends[j])
 
 
+def _best_core(x: np.ndarray, weak: np.ndarray, hop: float) -> tuple[int, int] | None:
+    """The settled stretch of `x` with the most clearly sung frames in it.
+
+    Soft frames count half: a quietly sung note has to last twice as long.
+    """
+    min_len = max(2, int(round(NOTE_MIN / hop)))
+    if len(x) < min_len:
+        return None
+    starts, ends = _plateau_scan(np.ascontiguousarray(x), FLAT_BAND, FLAT_DRIFT, min_len)
+    best, most = None, NOTE_MIN - 1e-9
+    for a, b in zip(starts, ends):
+        sung = (float((~weak[a:b]).sum()) + 0.5 * float(weak[a:b].sum())) * hop
+        if sung > most:
+            best, most = (int(a), int(b)), sung
+    return best
+
+
+def _trim_dwell(o: Oscillation, x: np.ndarray, hop: float) -> Oscillation | None:
+    """Drop end turns where the voice arrives and stays: that is a note, not a swing."""
+    def dwell(i: int) -> float:
+        lo = hi = i
+        while lo > 0 and abs(x[lo - 1] - x[i]) <= 0.25:
+            lo -= 1
+        while hi < len(x) - 1 and abs(x[hi + 1] - x[i]) <= 0.25:
+            hi += 1
+        return (hi - lo + 1) * hop
+
+    turns = list(o.turns)
+    while len(turns) >= 3 and dwell(turns[-1]) >= DWELL:
+        turns.pop()
+    while len(turns) >= 3 and dwell(turns[0]) >= DWELL:
+        turns.pop(0)
+    if len(turns) == len(o.turns):
+        return o
+    if len(turns) < 4:
+        return None
+    p = x[np.asarray(turns)]
+    return Oscillation(amp=float(np.median(np.abs(np.diff(p)))) / 2, rate=o.rate,
+                       centre=float(np.mean((p[:-1] + p[1:]) / 2)), turns=turns)
+
+
 def _flatten_vibrato(xq: np.ndarray, x: np.ndarray, o: Oscillation, hop: float
                      ) -> tuple[int, int]:
     """Replace a vibrato by the line it swings around. Returns the span changed."""
@@ -269,16 +312,20 @@ def _flatten_vibrato(xq: np.ndarray, x: np.ndarray, o: Oscillation, hop: float
     return i0, i1
 
 
-def _syllables(weak: np.ndarray, n: int, hop: float) -> tuple[list, list]:
+def _syllables(weak: np.ndarray, n: int, hop: float, opening: bool = False
+               ) -> tuple[list, list]:
     """Stretches of a run between consonants, and the consonants themselves.
 
     A long weak stretch is quiet or breathy singing rather than a consonant, so
-    it is a syllable of its own.
+    it is a syllable of its own. When the run opens a phrase, weak frames at
+    its very start are the voice coming in, not a consonant between syllables.
     """
     min_break = max(2, int(round(0.02 / hop)))
     out, breaks, s = [], [], 0
     for a, b in _runs(weak):
         if b - a < min_break:
+            continue
+        if opening and a == 0 and (b - a) * hop < SOFT_MIN:
             continue
         if a > s:
             out.append((s, a))
@@ -292,17 +339,39 @@ def _syllables(weak: np.ndarray, n: int, hop: float) -> tuple[list, list]:
     return out, breaks
 
 
-def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None
+def _draw_line(x: np.ndarray, bridge: np.ndarray, hop: float) -> np.ndarray:
+    """The line to draw: what was sung, without consonants or tracking jitter.
+
+    Nothing melodic is taken out. Vibrato, small pulls, scoops and fall-offs
+    keep their shape; only what is not pitch (consonants) is bridged, and the
+    result is smoothed just enough to remove frame-to-frame jitter while
+    leaving a 60 ms touch at its full height.
+    """
+    from scipy.signal import savgol_filter
+
+    n = len(x)
+    show = x.copy()
+    for a, b in _runs(bridge):
+        if a > 0 and b < n:
+            show[a:b] = np.linspace(show[a - 1], show[b], b - a + 2)[1:-1]
+    win = int(round(LINE_WINDOW / hop)) | 1
+    if n > win:
+        show = savgol_filter(show, win, 2, mode="nearest")
+    return show
+
+
+def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None,
+                opening: bool = True
                 ) -> tuple[list[Anchor], list[Oscillation], np.ndarray]:
     """All anchors of one voiced run, in time order, and the line to draw for it.
 
     `x` is the despiked contour. `weak` marks consonant / onset frames: a run
     is cut into syllables there, and turns found there are articulation, not
-    melody.
+    melody. `opening` says the run follows a silence, so whatever it starts on
+    is the first swara of a phrase.
 
-    The drawn line is `x` with everything that is not melody taken out: held
-    swaras are flat, vibrato is gone, consonants are bridged. Slides, turns and
-    wide oscillations keep their real shape.
+    Swaras are decided on a copy of `x` with vibrato and small pulls taken
+    out; the line that is drawn keeps them.
     """
     n = len(x)
     if weak is None:
@@ -313,7 +382,13 @@ def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None
     wide: list[Oscillation] = []
     spans: list[tuple[int, int, int]] = []
     for o in _find_oscillations(turns, x, hop):
-        if o.amp <= VIBRATO_AMP:
+        # vibrato is quick and regular; a small pull never reaches the next
+        # swara whatever its speed. A slow swing that does is sung on purpose.
+        if PULL_AMP < o.amp <= VIBRATO_AMP and o.rate >= VIBRATO_RATE:
+            o = _trim_dwell(o, x, hop)
+            if o is None:
+                continue
+        if o.amp <= PULL_AMP or (o.amp <= VIBRATO_AMP and o.rate >= VIBRATO_RATE):
             i0, i1 = _flatten_vibrato(xq, x, o, hop)
             vib[i0:i1] = True
         else:
@@ -323,11 +398,13 @@ def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None
     def osc_at(i: float) -> int:
         return next((oid for a, b, oid in spans if a - 2 <= i <= b + 2), -1)
 
+    def strong(a: int, b: int) -> float:
+        return float((~weak[a:b]).sum()) * hop
+
     anchors: list[Anchor] = []
-    show = xq.copy()
-    min_touch = max(2, int(round(TOUCH_MIN / hop)))
-    syllables, breaks = _syllables(weak, n, hop)
-    bridge = np.zeros(n, dtype=bool)      # not melody: drawn as a straight join
+    syllables, breaks = _syllables(weak, n, hop, opening)
+    bridge = np.zeros(n, dtype=bool)      # not pitch: drawn as a straight join
+    kept = np.zeros(n, dtype=bool)        # frames that belong to a named swara
     for a, b in breaks:
         bridge[a:b] = True
     for s, e in syllables:
@@ -335,7 +412,7 @@ def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None
             bridge[s:e] = 0 < s and e < n
             continue
         found = len(anchors)
-        fate = []                         # per segment: kept, passing, or not melody
+        fate = []                         # per segment: kept, passing, edge or noise
         q = _quantise(np.ascontiguousarray(xq[s:e]), STAY)
         cuts = [0, *(np.flatnonzero(np.diff(q)) + 1).tolist(), e - s]
         segs = [(s + cuts[i], s + cuts[i + 1], int(q[cuts[i]])) for i in range(len(cuts) - 1)]
@@ -349,9 +426,14 @@ def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None
             peak = (not first and not last
                     and (segs[j - 1][2] - k) * (segs[j + 1][2] - k) > 0)
             if first or last:
-                # the voice scooping into a note or falling off it is not a swara
-                note = ((core is not None and dur >= (ALONE_MIN if first and last else EDGE_MIN))
+                # the voice scooping into a note or falling off it is not a swara,
+                # but the note a phrase opens on is, however short
+                opens = first and s == 0 and opening
+                need = ALONE_MIN if first and last else OPEN_MIN if opens else EDGE_MIN
+                note = ((core is not None and dur >= need)
                         or (dur >= REST_DUR and wanders))
+                if note and opens and dur < EDGE_MIN:
+                    note = strong(a + core[0], a + core[1]) >= NOTE_MIN
             elif peak:
                 note = core is not None or dur >= REST_DUR
             else:
@@ -364,24 +446,26 @@ def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None
                 i0, i1 = a + int(near[0]), a + int(near[-1]) + 1
                 anchors.append(Anchor(i0, i1, m, "P", vib=bool(vib[i0:i1].mean() >= 0.4),
                                       osc=oid))
-                if oid < 0:
-                    show[a:b] = round(m) + _dead_zone(seg - m)
+                kept[i0:i1] = True
                 fate.append("kept")
             elif peak:
+                # despiking has already removed anything too quick to be sung,
+                # so a turn that is left is a touch unless it sits on a consonant
                 raw = x[a:b]
                 t = a + int(np.argmax(raw) if segs[j - 1][2] < k else np.argmin(raw))
-                if b - a >= min_touch and not weak[max(0, t - 2):t + 3].any():
+                if not weak[max(0, t - 2):t + 3].any():
                     anchors.append(Anchor(t, t + 1, float(x[t]), "T", osc=oid))
+                    kept[a:b] = True
                     fate.append("kept")
                 else:
-                    fate.append("noise")  # a dip on a consonant, or too brief to be sung
+                    fate.append("noise")
             elif (first and a > 0) or (last and b < n):
-                fate.append("noise")      # the voice settling next to a consonant
+                fate.append("edge")       # the voice settling next to a consonant
             else:
                 fate.append("passing")
-        if len(anchors) == found and 0 < s and e < n:
-            bridge[s:e] = True            # a blip between consonants with no swara in it
-        # what is not melody is bridged, together with the way into and out of it
+        if len(anchors) == found and 0 < s and e < n and strong(s, e) < NOTE_MIN:
+            bridge[s:e] = True            # a blip between consonants with no pitch in it
+        # a dip on a consonant is bridged, together with the way into and out of it
         for j, f in enumerate(fate):
             if f != "noise":
                 continue
@@ -392,14 +476,44 @@ def run_anchors(x: np.ndarray, hop: float, weak: np.ndarray | None = None
                 hi += 1
             bridge[segs[lo][0]:segs[hi][1]] = True
 
-    # a consonant is not pitch: draw straight across it
-    for a, b in _runs(bridge):
-        if a > 0 and b < n:
-            show[a:b] = np.linspace(show[a - 1], show[b], b - a + 2)[1:-1]
-    if n >= 5:
-        from scipy.ndimage import gaussian_filter1d
-        show = gaussian_filter1d(show, 1.6, mode="nearest")
-    return _merge_same(anchors, x, hop, weak), wide, show
+    # A consonant pulls the pitch away and lets it go again, and only part of
+    # that is flagged as weak. If the voice leaves the notes on either side of a
+    # consonant and never settles before it is back, the whole detour is the
+    # consonant. If it does settle (a touch from below, say), it stays.
+    for a, b in breaks:
+        lo, hi = a, b
+        while lo > 0 and not kept[lo - 1]:
+            lo -= 1
+        while hi < n and not kept[hi]:
+            hi += 1
+        if lo == 0 or hi == n or (hi - lo) * hop > CONSONANT_MAX:
+            continue
+        seg, p0, p1 = x[lo:hi], x[lo - 1], x[hi]
+        detour = max(float(seg.max()) - max(p0, p1), min(p0, p1) - float(seg.min()))
+        if detour < STAY:
+            continue
+        core = _best_core(seg, weak[lo:hi], hop)
+        if core is None:
+            bridge[lo:hi] = True
+            continue
+        m = float(np.median(seg[core[0]:core[1]]))
+        if min(abs(m - p0), abs(m - p1)) >= STAY:
+            # it settled somewhere that is neither neighbour: a swara of its own
+            anchors.append(Anchor(lo + core[0], lo + core[1], m, "P",
+                                  osc=osc_at(lo + 0.5 * sum(core))))
+            kept[lo + core[0]:lo + core[1]] = True
+
+    anchors.sort(key=lambda an: an.i0)
+    lead = anchors[0].i0 if anchors else n
+    if (n * hop >= ALONE_MIN and not anchors) or (opening and lead * hop > LATE):
+        # singing always has a swara, and a phrase is named from its start:
+        # where the voice sat longest before the first one found
+        core = _best_core(xq[:lead], weak[:lead], hop)
+        if core is not None:
+            m = float(np.median(xq[core[0]:core[1]]))
+            anchors.insert(0, Anchor(core[0], core[1], m, "P", osc=osc_at(0.5 * sum(core))))
+
+    return _merge_same(anchors, x, hop, weak), wide, _draw_line(x, bridge, hop)
 
 
 def _merge_same(anchors: list[Anchor], x: np.ndarray, hop: float, weak: np.ndarray
@@ -546,7 +660,7 @@ def transcribe(midi: np.ndarray, hop: float = HOP, tuning: float = 0.0,
     """Analyse a cleaned contour (NaN = unvoiced). `weak` flags consonant frames.
 
     Returns phrases, notes, ornaments, a global anchor list, `smooth` (the line
-    to draw: the melody without vibrato, wobble or consonants) and two
+    to draw: what was sung, minus consonants and tracking jitter) and two
     simplified contours for the guide synth: `steps` (anchor to anchor, crisp
     notes) and `plain` (held notes only, the skeleton of the tune).
     """
@@ -562,12 +676,14 @@ def transcribe(midi: np.ndarray, hop: float = HOP, tuning: float = 0.0,
     all_anchors: list[list] = []
 
     runs = _runs(voiced)
+    last_end = -10 ** 9
     for a, b in runs:
+        gap, last_end = (a - last_end) * hop, b
         if b - a < 4:
             continue
-        x = despike(_smooth(midi[a:b] - tuning), hop)
         wk = weak[a:b]
-        anchors, oscs, show = run_anchors(x, hop, wk)
+        x = despike(_smooth(midi[a:b] - tuning), hop, wk)
+        anchors, oscs, show = run_anchors(x, hop, wk, opening=gap >= OPEN_GAP)
         smooth[a:b] = show + tuning
         med = float(np.median(x))
 

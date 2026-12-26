@@ -113,16 +113,20 @@ def test_demo_score_contains_every_ornament_type():
     assert len(r["phrases"]) == 5
 
 
-# ---- the drawn line: one swara stays one swara ----------------------------
+# ---- swaras are decided on the steady voice; the line keeps what was sung ----
 
 def _line(r, x):
-    """The smooth line and the raw contour where the voice is sounding."""
+    """The drawn line and the raw contour where the voice is sounding."""
     v = ~np.isnan(x)
     assert np.array_equal(np.isnan(r["smooth"]), ~v)
     return r["smooth"][v], x[v]
 
 
-def test_unsteady_held_note_is_one_swara_on_a_flat_line():
+def _rough(x):
+    return float(np.abs(np.diff(x, 2)).mean())
+
+
+def test_unsteady_held_note_is_one_swara():
     x = Score().rest(0.2).hold(7, 1.6).rest(0.2).contour() + SA
     t = np.arange(len(x)) * 0.005
     # drifting up to a third of a semitone either side, as an untrained held note does
@@ -132,17 +136,17 @@ def test_unsteady_held_note_is_one_swara_on_a_flat_line():
     assert [n[2] for n in r["notes"]] == [67]
     line, raw = _line(r, x)
     assert np.ptp(raw) > 0.55                      # the voice really did wander
-    assert np.ptp(line[10:-10]) < 0.05 and abs(np.median(line) - 67) < 0.02
+    assert np.max(np.abs(line - raw)[10:-10]) < 0.05     # ... and the line shows it
 
 
-def test_vibrato_is_drawn_as_the_swara_it_is_on():
+def test_vibrato_is_one_swara_and_stays_on_the_line():
     x = Score().rest(0.2).hold(4, 0.4).hold(7, 1.5, vib=0.5, rate=5.5).rest(0.2).contour() + SA
     r = transcribe(x)
     assert [n[2] for n in r["notes"]] == [64, 67] and r["ornaments"] == []
+    assert r["notes"][1][4] == 1                   # marked as carrying vibrato
     line, raw = _line(r, x)
     held = slice(len(line) - 250, len(line) - 20)
-    assert np.ptp(raw[held]) > 0.8
-    assert np.ptp(line[held]) < 0.08 and abs(np.median(line[held]) - 67) < 0.03
+    assert np.ptp(line[held]) > 0.9 * np.ptp(raw[held]) > 0.7
 
 
 def test_small_pull_towards_a_neighbour_is_not_a_new_swara():
@@ -152,7 +156,62 @@ def test_small_pull_towards_a_neighbour_is_not_a_new_swara():
     assert r["ornaments"] == []
     assert {n[2] for n in r["notes"]} == {67}
     line, _ = _line(r, x)
-    assert np.max(np.abs(line - 67)) < 0.15
+    assert 67.4 < line.max() < 67.6                # but the pull can be seen
+
+
+def test_line_is_the_voice_without_the_jitter():
+    rng = np.random.default_rng(3)
+    x = Score().rest(0.2).hold(4, 0.5).glide(7, 0.4).hold(7, 0.6, vib=0.4).rest(0.2).contour() + SA
+    noisy = x + rng.normal(0, 0.06, len(x))
+    line, raw = _line(transcribe(noisy), noisy)
+    clean = x[~np.isnan(x)]
+    assert _rough(line) < 0.25 * _rough(raw)
+    assert np.median(np.abs(line - clean)) < 0.03
+
+
+def test_slow_swing_that_settles_on_the_neighbour_names_it():
+    # Sa and Ni alternating, then the voice stays on Ni: that Ni is a note, not vibrato
+    s = Score().rest(0.2).hold(0, 0.3)
+    for _ in range(2):
+        s = s.glide(-1, 0.06).hold(-1, 0.05).glide(0, 0.06).hold(0, 0.05)
+    s = s.glide(-1, 0.06).hold(-1, 0.3).rest(0.2)
+    r = analyse(s)
+    assert r["notes"][0][2] == 60 and r["notes"][-1][2] == 59
+    assert r["notes"][-1][1] - r["notes"][-1][0] > 0.2
+
+
+def test_quick_touch_is_kept_on_a_vowel_and_dropped_on_a_consonant():
+    # Re, a 60 ms flick up to Ga and back, Re
+    s = (Score().rest(0.2).hold(2, 0.4).glide(4, 0.02).hold(4, 0.02).glide(2, 0.02)
+         .hold(2, 0.4).rest(0.2))
+    x = s.contour() + SA
+    r = transcribe(x)
+    assert [o["type"] for o in r["ornaments"]] == ["kan"]
+    assert swaras(r["ornaments"][0]) == [2, 4, 2]
+    line, raw = _line(r, x)
+    assert abs(line.max() - raw.max()) < 0.15              # drawn at its full height
+    weak = np.zeros(len(x), dtype=bool)
+    top = int(np.nanargmax(x))
+    weak[top - 6:top + 7] = True
+    r = transcribe(x, weak=weak)
+    assert r["ornaments"] == []
+    assert _line(r, x)[0].max() < 62.3
+
+
+def test_phrase_opening_is_named_however_short():
+    # 70 ms on Ga, then straight up to Pa: Ga is the first note of the phrase
+    r = analyse(Score().rest(0.3).hold(4, 0.07).glide(7, 0.05).hold(7, 0.5).rest(0.2))
+    assert [n[2] - 60 for n in r["notes"]] == [4, 7]
+    assert r["notes"][0][0] < 0.33
+    # a scoop passes through Ga without stopping: the phrase opens on Pa
+    r = analyse(Score().rest(0.3).hold(4, 0.03).glide(7, 0.06).hold(7, 0.5).rest(0.2))
+    assert [n[2] - 60 for n in r["notes"]] == [7]
+
+
+def test_a_scoop_with_nothing_held_still_gets_its_swara():
+    # a short cry that only settles at its end
+    r = analyse(Score().rest(0.3).hold(2, 0.02).glide(5, 0.08).hold(5, 0.09).rest(0.3))
+    assert [n[2] - 60 for n in r["notes"]] == [5]
 
 
 def test_real_moves_survive_the_smoothing():

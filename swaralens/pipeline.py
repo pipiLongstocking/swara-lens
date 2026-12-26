@@ -3,7 +3,7 @@
 A bundle is a folder with:
     vocals.flac     isolated voice (mono)
     backing.flac    everything else (stereo)
-    analysis.json   pitch (as sung, and the smoothed line that is drawn), Sa, scale,
+    analysis.json   pitch (as tracked, and the cleaned line that is drawn), Sa, scale,
                     tempo, notes, ornaments
     meta.json       small summary for the library list
 """
@@ -30,7 +30,7 @@ Progress = Callable[[str, float], None]
 
 # Bumped whenever notes, ornaments or the drawn line are worked out differently.
 # Older bundles are brought up to date from their stored pitch (see `upgrade`).
-ANALYSIS_VERSION = 4
+ANALYSIS_VERSION = 6
 
 # (stage name shown to the user, share of total time)
 STAGES = [("Reading audio", 0.02), ("Separating the voice", 0.45),

@@ -68,8 +68,10 @@ def test_smooth_line_is_stored(demo):
     assert len(smooth) == len(raw) == a["frames"]
     assert np.array_equal(smooth > 0, raw > 0)           # same places, steadier line
     both = raw > 0
-    flat = lambda x: np.mean(np.abs(np.diff(x[both] / 100.0)) < 0.01)
-    assert flat(smooth) > flat(raw) + 0.05
+    # the line is what was sung: close to the raw pitch, without its jitter
+    assert np.median(np.abs(smooth[both] - raw[both])) <= 3
+    rough = lambda x: np.abs(np.diff(x[both].astype(float), 2)).mean()
+    assert rough(smooth) < 0.75 * rough(raw)
 
 
 def test_older_bundle_is_upgraded_without_the_audio(demo, tmp_path):
