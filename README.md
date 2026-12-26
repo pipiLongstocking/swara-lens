@@ -68,8 +68,9 @@ Press `Ctrl+C` in the terminal to stop the app.
 - Finds **Sa**, the tuning, and the nearest parent scale, named as a Hindustani thaat, a Carnatic
   melakarta and a Western mode.
 - Finds the **tempo** and beat positions.
-- Folds vibrato, wobble and small pulls into the swara they belong to, so a held note is one swara
-  and one steady line, and consonants do not show up as dips.
+- Names a swara only where the voice lands or turns. Vibrato, wobble and small pulls towards a
+  neighbour stay part of the swara they decorate instead of becoming notes of their own. The first
+  swara of every phrase is always named, however short.
 - Writes the melody out as swaras and marks the ornaments: **meend** (slide), **kan** (grace touch),
   **andolan** (slow swing), **gamak** (heavy shake), **murki** (quick cluster) and **harkat** (longer
   run), each with the swaras it passes through and a difficulty from 1 to 5.
@@ -77,11 +78,16 @@ Press `Ctrl+C` in the terminal to stop the app.
 **The player**
 
 - A scrolling swara view: the melody line over one lane per swara, with held notes, ornaments, beats,
-  phrase breaks, a written sargam strip, and a map of the whole song. Scroll, drag and zoom freely.
+  phrase breaks and a map of the whole song. Scroll, drag and zoom freely. The lanes slide up and
+  down with the melody so each swara has room.
+- Every note is named on the line, and so is every quick touch between notes, with a dot at the
+  turning point. Underneath, the melody is written out as sargam: notes full size, touches small
+  and raised, the way kan swaras are written.
 - The swara being sung is always lit: its lane glows, its name rides on the playhead, and a large
   *previous › now › next* display sits in the corner.
-- The line is drawn **Smooth** (the melody, steady on each swara) or **As sung** (every wobble of
-  the voice, exactly as tracked). `R` switches between them.
+- The line is drawn **Smooth** (everything the voice did, every slide, touch and vibrato, without
+  consonant dips and tracking jitter) or **As sung** (the pitch exactly as tracked). `R` switches
+  between them.
 - Slow down to 25% without changing pitch. Gapless looping of any passage, with loop edges that snap
   to note and phrase boundaries.
 - Three ways to listen: the singer, the singer plus a guide voice, or the guide alone. The guide can
@@ -129,7 +135,7 @@ ornament, scroll to move, pinch or `⌘`-scroll to zoom in time, `⌥`-scroll to
 | Track the pitch | `swaralens/pitch.py` | [CREPE](https://github.com/maxrmorrison/torchcrepe) gives a robust, octave-correct track; a short-window autocorrelation (about three pitch periods) then sharpens it so fast ornaments are not smeared. Pitch that is only an instrument leaking into the vocal track is recognised and dropped. |
 | Find Sa and the scale | `swaralens/tonic.py` | Candidates for Sa are scored on the key of the accompaniment, the notes the singer holds longest, and the notes phrases end on. |
 | Find the beat | `swaralens/rhythm.py` | librosa's beat tracker on the accompaniment. |
-| Notes and ornaments | `swaralens/transcribe.py` | The voice only counts as having left a swara once it is most of the way to the next one, so vibrato, wobble and small pulls stay one note. Movement between notes is classified by its shape, speed and range. Consonants and syllable onsets are detected and not mistaken for ornaments. The same pass produces the smooth line that is drawn. |
+| Notes and ornaments | `swaralens/transcribe.py` | The voice only counts as having left a swara once it is most of the way to the next one, so vibrato, wobble and small pulls stay one note; a slow swing that settles on the neighbour is two. Movement between notes is classified by its shape, speed and range. Consonants and syllable onsets are detected and not mistaken for ornaments. The line that is drawn is the tracked pitch with consonants bridged and jitter smoothed out; nothing melodic is removed from it. |
 | Play it back | `web/js/engine.js` | [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) runs as a WebAssembly audio worklet. The stretcher, the guide synth and the playhead all read one shared time map, which keeps them locked together at any speed. |
 
 Each analysed song is a folder in `library/` holding the two stems as FLAC and one `analysis.json`.
@@ -146,18 +152,19 @@ What has been measured:
 - **Playback**: the pitch coming out of the speakers matches the drawn line at the playhead to
   within about 1 cent at 100%, 50% and 25% speed, and loops repeat without a gap.
 - **A real song** (Arijit Singh's *Phir Le Aya Dil*): Sa comes out as G, the same key a published
-  chord chart gives. The smooth line stays within 0.11 of a semitone of the sung pitch half the
-  time, and sits exactly on a swara for about two thirds of the singing.
+  chord chart gives. The smooth line stays within 0.02 of a semitone of the tracked pitch half
+  the time and within 0.13 nine times in ten; the rest is consonants it draws straight across.
 
 What to keep in mind:
 
 - **Ornament detection is a best guess.** It finds the real ones, and it also flags some ordinary
   movement between syllables, mostly as short kans and murkis. Sorting by *Hardest first* puts the
   substantial ones at the top. The pitch line is the ground truth: trust it over the labels.
-- **The smooth line is a reading of the voice, not the voice.** It leaves out vibrato and anything
-  within about half a semitone of a held swara, on purpose. Switch to **As sung** to see exactly
-  what was tracked; a fine shade the singer meant (a slightly flat komal, an andolan that barely
-  moves) lives there.
+- **Which swara a movement gets is a judgement.** The voice counts as having reached a neighbour
+  once it is about 0.7 of a semitone away; a pull that stops short of that is drawn but not named.
+  A touch that lasts under about 40 ms on a consonant is treated as the consonant.
+- **Consonants are drawn straight across**, since they are not pitch. Where the voice settles on a
+  swara right after a consonant it is kept. Switch to **As sung** to see what was removed.
 - **The scale is the nearest parent scale, not a raga.** Film songs borrow notes freely; the scale
   panel shows which swaras are used and how much.
 - **Tempo can come out as a multiple** of the beat you feel (half, double, or 3:2 in songs with a
@@ -168,6 +175,11 @@ What to keep in mind:
   leakage and left blank. Very soft singing over a loud arrangement can be lost this way.
 - Developed and tested on macOS (Apple Silicon) in a Chromium browser. It should work elsewhere, but
   that has not been tested.
+
+## What is planned
+
+See [`feature-requests.md`](feature-requests.md): a phone layout, a live sing-along trajectory, a
+swara-wheel view, and a guide voice that sings the swara names.
 
 ## Command line
 
@@ -185,7 +197,7 @@ server on another port, and `python -m swaralens demo` regenerates the demo clip
 ```
 
 The tests synthesise voices with known answers (a glide, an andolan, a murki of 60 ms notes, a held
-note that wobbles, a known Sa and tempo) and check that the analyser recovers them.
+note that wobbles, a 60 ms touch, a known Sa and tempo) and check that the analyser recovers them.
 
 ## Project layout
 
@@ -200,6 +212,7 @@ demo/             a short synthetic clip (original, generated by swaralens/synth
 tests/            pytest suite
 library/          your analysed songs (never committed)
 DESIGN.md         the visual brief the interface follows
+feature-requests.md   what is planned next
 ```
 
 ## Your songs stay yours
