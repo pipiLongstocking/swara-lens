@@ -117,6 +117,30 @@ def create_app(library: Path) -> Flask:
             abort(404)
         return d
 
+    upgrade_lock = threading.Lock()
+    current: set[str] = set()
+
+    def ensure_current(d: Path) -> None:
+        """Bring a song analysed by an older version up to date (takes a second)."""
+        if str(d) in current or d == DEMO:
+            return
+        with upgrade_lock:
+            if str(d) in current:
+                return
+            try:
+                from .pipeline import upgrade
+                upgrade(d)
+            except Exception as exc:  # the old analysis still opens
+                print(f"  could not update {d.name}: {type(exc).__name__}: {exc}", flush=True)
+            current.add(str(d))
+
+    def upgrade_all() -> None:
+        for d in sorted(library.iterdir()):
+            if d.is_dir() and not d.name.startswith(".") and (d / "analysis.json").exists():
+                ensure_current(d)
+
+    threading.Thread(target=upgrade_all, daemon=True).start()
+
     def read_meta(d: Path) -> dict | None:
         try:
             meta = json.loads((d / "meta.json").read_text())
@@ -194,6 +218,8 @@ def create_app(library: Path) -> Flask:
         d = song_dir(sid)
         if name == "user.json" and not (d / name).exists():
             return jsonify({})
+        if name == "analysis.json":
+            ensure_current(d)
         return send_from_directory(d, name, max_age=0)
 
     @app.put("/api/songs/<sid>/user")

@@ -8,6 +8,7 @@ import pytest
 from swaralens import SR
 from swaralens.pipeline import analyse_stems, write_bundle
 from swaralens.synth import DEMO_BPM, DEMO_SA, demo_audio
+from swaralens.transcribe import transcribe
 
 
 @pytest.fixture(scope="module")
@@ -56,3 +57,51 @@ def test_bundle_files(demo, tmp_path):
         assert (tmp_path / "x" / name).stat().st_size > 100
     back = json.loads((tmp_path / "x" / "analysis.json").read_text())
     assert back["title"] == "Demo" and back["id"] == "x"
+
+
+def test_smooth_line_is_stored(demo):
+    *_, a = demo
+    from swaralens.pipeline import ANALYSIS_VERSION
+    assert a["version"] == ANALYSIS_VERSION
+    raw = np.frombuffer(base64.b64decode(a["pitch"]["f0"]), dtype="<i2")
+    smooth = np.frombuffer(base64.b64decode(a["pitch"]["smooth"]), dtype="<i2")
+    assert len(smooth) == len(raw) == a["frames"]
+    assert np.array_equal(smooth > 0, raw > 0)           # same places, steadier line
+    both = raw > 0
+    flat = lambda x: np.mean(np.abs(np.diff(x[both] / 100.0)) < 0.01)
+    assert flat(smooth) > flat(raw) + 0.05
+
+
+def test_older_bundle_is_upgraded_without_the_audio(demo, tmp_path):
+    from swaralens.pipeline import ANALYSIS_VERSION, upgrade
+    vocals, backing, _t, a = demo
+    write_bundle(tmp_path / "old", vocals, backing, a, "Demo", "demo.wav", "old")
+    path = tmp_path / "old" / "analysis.json"
+    old = json.loads(path.read_text())
+    old["version"] = 1
+    del old["pitch"]["smooth"]
+    old["notes"], old["ornaments"] = [], []
+    path.write_text(json.dumps(old))
+    for name in ("vocals.flac", "backing.flac"):
+        (tmp_path / "old" / name).unlink()
+
+    assert upgrade(tmp_path / "old") is True
+    new = json.loads(path.read_text())
+    assert new["version"] == ANALYSIS_VERSION
+    # exactly what the note model makes of the pitch stored in the bundle
+    unpack = lambda b: np.frombuffer(base64.b64decode(b), dtype="<i2").astype(float)
+    f0 = unpack(a["pitch"]["f0"]) / 100
+    f0[f0 <= 0] = np.nan
+    weak = np.frombuffer(base64.b64decode(a["pitch"]["weak"]), np.uint8).astype(bool)
+    want = transcribe(f0, a["hop"], a["tuning"] / 100, weak)
+    assert [n[2] for n in new["notes"]] == [n[2] for n in want["notes"]]
+    assert [o["type"] for o in new["ornaments"]] == [o["type"] for o in want["ornaments"]]
+    # and, the stored pitch being rounded to a cent, all but the same as a fresh analysis
+    was, now = unpack(a["pitch"]["smooth"]), unpack(new["pitch"]["smooth"])
+    assert np.array_equal(was > 0, now > 0)
+    assert np.median(np.abs(was - now)) <= 1 and np.percentile(np.abs(was - now), 95) <= 5
+    assert abs(len(new["notes"]) - len(a["notes"])) <= 2
+    assert {o["type"] for o in new["ornaments"]} == {o["type"] for o in a["ornaments"]}
+    assert new["tonic"] == a["tonic"] and new["tempo"] == a["tempo"]
+    assert json.loads((tmp_path / "old" / "meta.json").read_text())["ornaments"] == len(new["ornaments"])
+    assert upgrade(tmp_path / "old") is False            # nothing left to do

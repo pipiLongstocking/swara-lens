@@ -3,7 +3,8 @@
 A bundle is a folder with:
     vocals.flac     isolated voice (mono)
     backing.flac    everything else (stereo)
-    analysis.json   pitch contour, Sa, scale, tempo, notes, ornaments
+    analysis.json   pitch (as sung, and the smoothed line that is drawn), Sa, scale,
+                    tempo, notes, ornaments
     meta.json       small summary for the library list
 """
 from __future__ import annotations
@@ -26,6 +27,10 @@ from .rhythm import estimate_beats
 from .transcribe import transcribe
 
 Progress = Callable[[str, float], None]
+
+# Bumped whenever notes, ornaments or the drawn line are worked out differently.
+# Older bundles are brought up to date from their stored pitch (see `upgrade`).
+ANALYSIS_VERSION = 4
 
 # (stage name shown to the user, share of total time)
 STAGES = [("Reading audio", 0.02), ("Separating the voice", 0.45),
@@ -50,6 +55,48 @@ def _b64(arr: np.ndarray) -> str:
 def _pack_midi(m: np.ndarray) -> str:
     """MIDI * 100 as little-endian int16; 0 means unvoiced."""
     return _b64(np.where(np.isnan(m), 0, np.round(m * 100)).astype("<i2"))
+
+
+def _unpack_midi(text: str) -> np.ndarray:
+    m = np.frombuffer(base64.b64decode(text), "<i2").astype(np.float64) / 100
+    m[m == 0] = np.nan
+    return m
+
+
+def _melody_fields(tr: dict) -> dict:
+    """The parts of an analysis that come from the transcription alone."""
+    return {"phrases": tr["phrases"], "notes": tr["notes"], "anchors": tr["anchors"],
+            "ornaments": tr["ornaments"]}
+
+
+def upgrade(bundle: Path) -> bool:
+    """Redo notes, ornaments and the drawn line of an older bundle.
+
+    Uses the pitch already stored in it, so it takes a second and does not need
+    the audio. Sa and tempo are left as they were. Returns True if it changed.
+    """
+    path = bundle / "analysis.json"
+    analysis = json.loads(path.read_text())
+    if analysis.get("version", 1) >= ANALYSIS_VERSION:
+        return False
+    midi = _unpack_midi(analysis["pitch"]["f0"])
+    weak = np.frombuffer(base64.b64decode(analysis["pitch"]["weak"]), np.uint8).astype(bool)
+    tr = transcribe(midi, analysis["hop"], analysis["tuning"] / 100, weak)
+    for key in ("smooth", "steps", "plain"):
+        analysis["pitch"][key] = _pack_midi(tr[key])
+    analysis.update(_melody_fields(tr))
+    hist = tonic_mod.note_histogram(tr["notes"])
+    analysis["pc_seconds"] = [round(float(x), 3) for x in hist]
+    analysis["scale"] = tonic_mod.describe_scale(hist, analysis["tonic"]["pc"])
+    analysis["version"] = ANALYSIS_VERSION
+    analysis["analyser"] = __version__
+    path.write_text(json.dumps(analysis, separators=(",", ":")))
+    meta_path = bundle / "meta.json"
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text())
+        meta.update(scale=analysis["scale"]["thaat"], ornaments=len(analysis["ornaments"]))
+        meta_path.write_text(json.dumps(meta, indent=1))
+    return True
 
 
 def analyse_stems(vocals: np.ndarray, backing: np.ndarray, sr: int = SR,
@@ -83,7 +130,7 @@ def analyse_stems(vocals: np.ndarray, backing: np.ndarray, sr: int = SR,
     energy = np.clip((pitch["energy_db"] + 70.0) / 70.0, 0, 1)
     n = len(midi)
     return {
-        "version": 1,
+        "version": ANALYSIS_VERSION,
         "analyser": __version__,
         "duration": round(len(vocals) / sr, 3),
         "sr": sr,
@@ -91,6 +138,7 @@ def analyse_stems(vocals: np.ndarray, backing: np.ndarray, sr: int = SR,
         "frames": n,
         "pitch": {
             "f0": _pack_midi(midi),
+            "smooth": _pack_midi(tr["smooth"]),
             "steps": _pack_midi(tr["steps"]),
             "plain": _pack_midi(tr["plain"]),
             "conf": _b64(np.round(np.clip(pitch["clarity"][:n], 0, 1) * 255).astype(np.uint8)),
@@ -103,10 +151,7 @@ def analyse_stems(vocals: np.ndarray, backing: np.ndarray, sr: int = SR,
         "scale": scale,
         "tempo": tempo,
         "range": [round(float(lo), 2), round(float(hi), 2)],
-        "phrases": tr["phrases"],
-        "notes": tr["notes"],
-        "anchors": tr["anchors"],
-        "ornaments": tr["ornaments"],
+        **_melody_fields(tr),
     }
 
 
