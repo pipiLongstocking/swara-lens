@@ -44,7 +44,7 @@ export function fitCanvas(canvas) {
  * @param {{from:number,to:number,color:string,width:number,weakAlpha?:number,array?:Float32Array,stride?:number}} o
  */
 export function strokeContour(ctx, song, X, Y, o) {
-  const arr = o.array || song.f0;
+  const arr = o.array || song.line;
   const hop = song.hop;
   const stride = o.stride || 1;
   const i0 = Math.max(0, Math.floor(o.from / hop) - 1);
@@ -375,6 +375,15 @@ export class View {
 
     drawLanes(ctx, s, Y, GUTTER, w, this.gLo, this.gHi, rowH);
 
+    // the swara being sung lights up its whole lane
+    const ghost = cur.tag === 'response';
+    const now = ghost ? null : s.swaraAt(pos);
+    const nowK = now && !now.silent ? now.k : null;
+    if (nowK !== null) {
+      ctx.fillStyle = rgba(C.coral, now.on ? 0.2 : 0.1);
+      ctx.fillRect(GUTTER, Y(nowK) - rowH / 2, w - GUTTER, rowH);
+    }
+
     // phrase gaps: silence is slightly darker
     ctx.fillStyle = 'rgba(0,0,0,0.16)';
     let prevEnd = 0;
@@ -443,8 +452,13 @@ export class View {
 
     // held notes
     const pillH = Math.max(5, Math.min(22, rowH * 0.74));
-    const labelPills = rowH >= 13;
-    ctx.font = `500 ${Math.max(9, Math.min(12, pillH * 0.62))}px ${FONT}`;
+    const labelPills = rowH >= 13 && this.pps >= 45;
+    const labelSize = Math.max(10.5, Math.min(15, rowH * 0.6));
+    const labelFont = `600 ${labelSize}px ${FONT}`;
+    /** @type {{x:number,y:number,n:number[],live:boolean}[]} */
+    const labels = [];
+    let labelRight = -1e9;
+    let labelY = 0;
     let ni = lowerBoundBy(s.notes, t0 - 30, 0);
     for (; ni < s.notes.length; ni++) {
       const n = s.notes[ni];
@@ -453,12 +467,17 @@ export class View {
       const x = X(n[0]);
       const ww = Math.max(2, X(n[1]) - x);
       const y = Y(n[2]);
-      ctx.fillStyle = s.inScale(n[2]) ? 'rgba(250,249,245,0.13)' : rgba(C.amber, 0.22);
+      const live = !ghost && pos >= n[0] && pos < n[1];
+      ctx.fillStyle = live ? rgba(C.coral, 0.6)
+        : s.inScale(n[2]) ? 'rgba(250,249,245,0.13)' : rgba(C.amber, 0.22);
       roundRect(ctx, x, y - pillH / 2, ww, pillH, Math.min(pillH / 2, 6));
       ctx.fill();
-      if (labelPills && ww > 26) {
-        ctx.fillStyle = 'rgba(250,249,245,0.62)';
-        drawSwara(ctx, n[2] - s.saK, s.notation, s.saPc, x + 6, y, 'left');
+      // the name sits just above the note, clear of the line that runs through it
+      const ly = y - pillH / 2 - labelSize * 0.5 - 1;
+      if (labelPills && (x > labelRight + 3 || Math.abs(ly - labelY) > labelSize)) {
+        labels.push({ x: x + 1, y: ly, n, live });
+        labelRight = x + labelSize * 1.9;
+        labelY = ly;
       }
     }
 
@@ -475,6 +494,25 @@ export class View {
     strokeContour(ctx, s, X, Y, { from: t0, to: t1, color: C.ink, width: 2, weakAlpha: 0.32, stride });
     if (playing && cur.v && cur.tag !== 'response') {
       strokeContour(ctx, s, X, Y, { from: pos - 0.3 * Math.max(0.4, eng.rate), to: pos, color: C.coral, width: 3.2 });
+    }
+
+    // swara names, on top of the line
+    ctx.font = labelFont;
+    for (const l of labels) {
+      ctx.fillStyle = l.live ? '#f3b9a2' : s.inScale(l.n[2]) ? 'rgba(250,249,245,0.9)' : C.amber;
+      const lw = drawSwara(ctx, l.n[2] - s.saK, s.notation, s.saPc, l.x, l.y, 'left');
+      if (l.n[4]) {
+        // a held note that carries vibrato: the line is drawn steady, this says so
+        const vx = l.x + lw + 4;
+        ctx.strokeStyle = l.live ? '#f3b9a2' : 'rgba(250,249,245,0.5)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let i = 0; i <= 12; i++) {
+          const yy = l.y + Math.sin((i / 12) * Math.PI * 4) * 2.2;
+          if (i) ctx.lineTo(vx + i, yy); else ctx.moveTo(vx, yy);
+        }
+        ctx.stroke();
+      }
     }
 
     // your voice
@@ -563,7 +601,6 @@ export class View {
     }
 
     // playhead
-    const ghost = cur.tag === 'response';
     const px = X(pos);
     if (px >= GUTTER - 2 && px <= w + 2) {
       ctx.fillStyle = ghost ? C.teal : C.coral;
@@ -582,6 +619,7 @@ export class View {
         ctx.strokeStyle = C.ink;
         ctx.lineWidth = 1.5;
         ctx.stroke();
+        if (nowK !== null) this._drawFlag(ctx, s, nowK, now.on, px, y, top, bottom);
       }
     }
 
@@ -629,54 +667,98 @@ export class View {
     ctx.stroke();
     const fs = Math.max(9, Math.min(13, rowH * 0.78));
     ctx.font = `500 ${fs}px ${FONT}`;
-    const nowK = Math.round(s.gridAt(pos));
     for (let k = Math.ceil(this.gLo); k <= Math.floor(this.gHi); k++) {
       const y = Y(k);
       if (y < top + 6 || y > bottom - 6) continue;
       const inScale = s.inScale(k);
-      if (!inScale && rowH < 15) continue;
-      const lit = playing && k === nowK && !ghost;
-      ctx.fillStyle = lit ? C.coral : inScale ? C.ink : 'rgba(160,157,150,0.55)';
+      const lit = k === nowK;
+      if (!inScale && rowH < 15 && !lit) continue;
+      if (lit) {
+        ctx.fillStyle = now.on ? C.coral : rgba(C.coral, 0.55);
+        roundRect(ctx, 5, y - Math.min(11, rowH / 2 - 1), GUTTER - 10, Math.min(22, rowH - 2), 7);
+        ctx.fill();
+        ctx.font = `700 ${fs}px ${FONT}`;
+      } else ctx.font = `500 ${fs}px ${FONT}`;
+      ctx.fillStyle = lit ? C.bg : inScale ? C.ink : 'rgba(160,157,150,0.55)';
       drawSwara(ctx, k - s.saK, s.notation, s.saPc, GUTTER - 12, y, 'right');
     }
 
-    // "now" read-out: the swara being sung, large
-    this._drawNow(ctx, s, pos, w, ghost);
+    // "now" read-out: the swara being sung, large, between the one before and the one after
+    this._drawNow(ctx, s, now, w);
   }
 
-  _drawNow(ctx, s, pos, w, ghost) {
-    const g = s.gridAt(pos);
-    const bw = 104;
-    const bx = w - bw - 14;
-    const by = RULER + 12;
-    ctx.fillStyle = 'rgba(37,35,32,0.9)';
-    roundRect(ctx, bx, by, bw, 58, 12);
+  /** The swara's name, riding on the playhead. */
+  _drawFlag(ctx, s, k, on, px, y, top, bottom) {
+    ctx.font = `700 17px ${FONT}`;
+    const tw = drawSwara(ctx, k - s.saK, s.notation, s.saPc, -999, -999, 'left');
+    const bw = tw + 22;
+    const bh = 32;
+    const bx = Math.max(GUTTER + 4, px - bw - 10);
+    const by = y - bh - 12 < top + 4 ? Math.min(bottom - bh - 4, y + 14) : y - bh - 12;
+    ctx.fillStyle = on ? C.coral : '#8a5a48';
+    roundRect(ctx, bx, by, bw, bh, 10);
     ctx.fill();
-    if (g <= 0 || ghost) {
-      ctx.fillStyle = 'rgba(160,157,150,0.5)';
-      ctx.font = `500 30px ${SERIF}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('–', bx + bw / 2, by + 24);
-      return;
+    ctx.fillStyle = on ? '#1c1310' : 'rgba(250,249,245,0.85)';
+    drawSwara(ctx, k - s.saK, s.notation, s.saPc, bx + bw / 2, by + bh / 2, 'center');
+  }
+
+  _drawNow(ctx, s, now, w) {
+    // top left: beside the playhead, over what has already been sung
+    const bw = Math.min(236, Math.max(184, w * 0.24));
+    const bh = 98;
+    const bx = GUTTER + 12;
+    const by = RULER + 30;                  // below the row of ornament tags
+    ctx.fillStyle = 'rgba(31,30,27,0.94)';
+    roundRect(ctx, bx, by, bw, bh, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(250,249,245,0.09)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    const cx = bx + bw / 2;
+    const cy = by + 46;
+    const marks = s.marks;
+    const idle = !now || now.silent;
+    const i = now ? now.i : -1;
+    // the one before and the one after, small, either side
+    ctx.font = `500 21px ${SERIF}`;
+    ctx.fillStyle = 'rgba(250,249,245,0.42)';
+    const prev = idle ? null : marks[i - 1];
+    const next = marks[i + 1];
+    const t = now ? marks[i][1] : 0;
+    if (prev && marks[i][0] - prev[1] < 1.5) {
+      drawSwara(ctx, prev[2] - s.saK, s.notation, s.saPc, bx + 34, cy + 3, 'center');
     }
-    const k = Math.round(g);
-    ctx.fillStyle = C.ink;
-    ctx.font = `500 30px ${SERIF}`;
-    drawSwara(ctx, k - s.saK, s.notation, s.saPc, bx + bw / 2, by + 24, 'center');
-    // cents meter: centre = in tune
-    const cents = (g - k) * 100;
-    const mx = bx + 14;
-    const mw = bw - 28;
-    const my = by + 47;
-    ctx.fillStyle = 'rgba(250,249,245,0.12)';
-    ctx.fillRect(mx, my, mw, 2);
-    ctx.fillStyle = 'rgba(250,249,245,0.4)';
-    ctx.fillRect(mx + mw / 2 - 0.5, my - 3, 1, 8);
-    ctx.fillStyle = Math.abs(cents) < 20 ? C.teal : C.amber;
-    ctx.beginPath();
-    ctx.arc(mx + mw / 2 + (cents / 50) * (mw / 2), my + 1, 3.5, 0, 6.3);
+    if (next && (idle || next[0] - t < 1.5)) {
+      ctx.fillStyle = idle ? 'rgba(250,249,245,0.6)' : 'rgba(250,249,245,0.42)';
+      drawSwara(ctx, next[2] - s.saK, s.notation, s.saPc, bx + bw - 34, cy + 3, 'center');
+    }
+    ctx.fillStyle = 'rgba(250,249,245,0.22)';
+    ctx.font = `400 13px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('›', bx + 62, cy + 3);
+    ctx.fillText('›', bx + bw - 62, cy + 3);
+    // the swara itself
+    ctx.font = `500 58px ${SERIF}`;
+    if (idle) {
+      ctx.fillStyle = 'rgba(160,157,150,0.45)';
+      ctx.fillText('–', cx, cy - 2);
+    } else {
+      ctx.fillStyle = now.on ? '#f0a58b' : 'rgba(250,249,245,0.72)';
+      drawSwara(ctx, now.k - s.saK, s.notation, s.saPc, cx, cy, 'center');
+    }
+    // how far through it we are
+    const mx = bx + 18;
+    const mw = bw - 36;
+    const my = by + bh - 13;
+    ctx.fillStyle = 'rgba(250,249,245,0.1)';
+    roundRect(ctx, mx, my, mw, 3, 1.5);
     ctx.fill();
+    if (!idle && now.on) {
+      ctx.fillStyle = C.coral;
+      roundRect(ctx, mx, my, Math.max(3, mw * now.frac), 3, 1.5);
+      ctx.fill();
+    }
   }
 }
 
@@ -776,14 +858,15 @@ export class Minimap {
     for (let k = s.saK - 12; k <= s.saK + 24; k += 12) if (k > lo && k < hi) ctx.fillRect(0, Math.round(Y(k)), w, 1);
     // contour: min and max per pixel column
     ctx.fillStyle = 'rgba(250,249,245,0.55)';
-    const per = s.f0.length / w;
+    const line = s.line;
+    const per = line.length / w;
     for (let x = 0; x < w; x++) {
       let mn = 1e9;
       let mx = -1e9;
       const a = Math.floor(x * per);
-      const b = Math.min(s.f0.length, Math.floor((x + 1) * per));
+      const b = Math.min(line.length, Math.floor((x + 1) * per));
       for (let i = a; i < b; i++) {
-        const m = s.f0[i];
+        const m = line[i];
         if (m > 0) { if (m < mn) mn = m; if (m > mx) mx = m; }
       }
       if (mx > 0) {
@@ -806,7 +889,7 @@ export class Minimap {
     ctx.fillRect(0, 0, w, h);
     const s = this.song;
     if (!s || w < 10) return;
-    const key = `${s.id}:${w}:${h}:${s.saK}`;
+    const key = `${s.id}:${w}:${h}:${s.saK}:${s.exact}`;
     if (key !== this.cacheKey) {
       this.cache = this._render(w, h);
       this.cacheKey = key;

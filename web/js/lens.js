@@ -326,8 +326,8 @@ export class Lens {
     // pitch range of the region
     let lo = 1e9;
     let hi = -1e9;
-    for (let i = Math.max(0, Math.floor(ta / s.hop)); i < Math.min(s.f0.length, Math.ceil(tb / s.hop)); i++) {
-      const m = s.f0[i];
+    for (let i = Math.max(0, Math.floor(ta / s.hop)); i < Math.min(s.line.length, Math.ceil(tb / s.hop)); i++) {
+      const m = s.line[i];
       if (m > 0) { lo = Math.min(lo, m - s.tuning); hi = Math.max(hi, m - s.tuning); }
     }
     for (const p of r.points) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }

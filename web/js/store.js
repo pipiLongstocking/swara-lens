@@ -13,6 +13,7 @@ export const defaultPrefs = () => ({
   reps: 2,
   singBack: true,
   sort: 'time',
+  exactLine: false,
 });
 
 export function loadPrefs() {
@@ -118,6 +119,7 @@ export function decodeAnalysis(a) {
   return {
     ...a,
     f0: midiArray(a.pitch.f0),
+    smooth: a.pitch.smooth ? midiArray(a.pitch.smooth) : null,
     steps: midiArray(a.pitch.steps),
     plain: midiArray(a.pitch.plain),
     energy,

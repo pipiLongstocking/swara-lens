@@ -6,6 +6,7 @@ import { Engine } from './engine.js';
 import { View, Minimap } from './view.js';
 import { Lens } from './lens.js';
 import { Song } from './model.js';
+import { initHome } from './home.js';
 import { api, decodeAnalysis, fmtTime, loadPrefs, savePrefs } from './store.js';
 import { swaraHtml, noteName, harmoniumName, noteWithOctave, mod12, ORNAMENT_INFO } from './swara.js';
 
@@ -211,10 +212,13 @@ function bindLibrary() {
 
 // ================================================================== player
 
+const home = initHome();
+
 function show(/** @type {'library'|'player'} */ which) {
   $('library').hidden = which !== 'library';
   $('player').hidden = which !== 'player';
   window.scrollTo(0, 0);
+  if (which === 'library') home.start(); else home.stop();
 }
 
 /** @param {string} id */
@@ -241,7 +245,7 @@ async function openSong(id) {
     const [v, b] = await Promise.all([api.audio(id, 'vocals.flac', progress(0)), api.audio(id, 'backing.flac', progress(1))]);
     if (stale()) return;
     $('loadingText').textContent = 'Getting ready…';
-    await engine.load(v, b, { hop: s.hop, exact: s.f0, steps: s.steps, plain: s.plain, energy: s.energy });
+    await engine.load(v, b, { hop: s.hop, exact: s.smooth, steps: s.steps, plain: s.plain, energy: s.energy });
     if (stale()) return;
 
     song = s;
@@ -258,6 +262,7 @@ async function openSong(id) {
     for (const k of /** @type {const} */ (['voice', 'guide', 'backing', 'click', 'drone'])) engine.setVolume(k, prefs.volumes[k]);
     setListen(prefs.listen);
     setGuideStyle(prefs.guideStyle);
+    setLine(prefs.exactLine);
     setToggle('droneBtn', false);
     setToggle('clickBtn', false);
     engine.setClick(false);
@@ -539,6 +544,14 @@ function setGuideStyle(style) {
   engine.setGuideStyle(style);
   view.guideStyle = style;
   setSeg('guideStyle', 'style', String(style));
+}
+
+/** Draw the melody smoothed to its swaras, or exactly as sung. */
+function setLine(/** @type {boolean} */ exact) {
+  prefs.exactLine = !!exact;
+  save();
+  if (song) song.setExact(prefs.exactLine);
+  setSeg('lineStyle', 'line', prefs.exactLine ? 'exact' : 'smooth');
 }
 
 function setDrone(/** @type {boolean} */ on) {
@@ -854,6 +867,10 @@ function bindPlayer() {
     setGuideStyle(Number(b.dataset.style));
     if (prefs.listen === 'voice') setListen('both');     // choosing what the guide plays means you want to hear it
   });
+  $('lineStyle').addEventListener('click', (e) => {
+    const b = /** @type {HTMLElement} */ (e.target).closest('button');
+    if (b) setLine(b.dataset.line === 'exact');
+  });
   $('droneBtn').addEventListener('click', () => setDrone(!engine.droneOn));
   $('clickBtn').addEventListener('click', () => setClick(!engine.clickOn));
   $('micBtn').addEventListener('click', () => setMic(!engine.micOn));
@@ -934,7 +951,7 @@ function onKey(e) {
   if (!song || $('player').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
   if (/** @type {HTMLDialogElement} */ ($('help')).open) return;
   const t = /** @type {HTMLElement} */ (e.target);
-  if (t.closest('input:not([type=range]):not([type=checkbox]), select, textarea, [contenteditable="true"]')) return;
+  if (t.closest && t.closest('input:not([type=range]):not([type=checkbox]), select, textarea, [contenteditable="true"]')) return;
   const range = t instanceof HTMLInputElement && t.type === 'range';
   if (range && e.key.startsWith('Arrow')) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -977,6 +994,7 @@ function onKey(e) {
     case 'z': view.zoom(1 / 1.4); break;
     case 'x': view.zoom(1.4); break;
     case 'f': setFollow(!view.follow); break;
+    case 'r': setLine(!prefs.exactLine); break;
     case '?': /** @type {HTMLDialogElement} */ ($('help')).showModal(); break;
     default: used = false;
   }
@@ -1002,6 +1020,7 @@ function frame() {
 bindLibrary();
 bindPlayer();
 route();
+if (!$('library').hidden) home.start();
 requestAnimationFrame(frame);
 
 // handy when checking the audio from the browser console

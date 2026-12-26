@@ -19,25 +19,47 @@
       <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M3 20c4.5 0 4.5-10 9-10s4.5 13 9 13 3.5-8 8-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
       <span>Swara Lens</span>
     </a>
-    <span class="head-note">Runs on this computer. Your songs never leave it.</span>
+    <nav class="site-nav" aria-label="On this page">
+      <button data-goto="shelf">Your songs</button>
+      <button data-goto="how">How it works</button>
+      <button data-goto="ornaments">Ornaments</button>
+      <button data-goto="practice">Practice</button>
+      <button data-goto="notation">Notation</button>
+    </nav>
+    <span class="head-note"><i class="dot"></i>Runs on this computer</span>
   </header>
 
-  <main class="lib">
+  <main>
     <section class="hero">
+      <div class="hero-bg" id="heroBg" aria-hidden="true"></div>
       <div class="hero-text">
-        <h1>See every swara. Slow down every gamaka.</h1>
+        <p class="eyebrow"><span class="deva" lang="hi">सा रे ग म प ध नि</span><span>A slow-motion lens for Indian melody</span></p>
+        <h1>See every swara. Slow down every <em>gamaka</em>.</h1>
         <p class="lead">Drop in a song. Swara Lens lifts out the voice, finds Sa, the scale and the tempo, and draws each note and ornament so you can slow it down, loop it, and rebuild it one swara at a time.</p>
+        <label class="drop" id="drop" tabindex="0">
+          <input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg" hidden>
+          <svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><path d="M24 32V10m0 0-8 8m8-8 8 8M9 30v6a3 3 0 0 0 3 3h24a3 3 0 0 0 3-3v-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="drop-text">
+            <strong>Drop a song here</strong>
+            <span class="muted">mp3, wav, flac or m4a · about a minute to analyse</span>
+          </span>
+          <span class="btn btn-primary">Choose a file</span>
+        </label>
       </div>
-      <label class="drop" id="drop" tabindex="0">
-        <input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg" hidden>
-        <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true"><path d="M24 32V10m0 0-8 8m8-8 8 8M9 30v6a3 3 0 0 0 3 3h24a3 3 0 0 0 3-3v-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <strong>Drop a song here</strong>
-        <span class="muted">mp3, wav, flac or m4a · about a minute to analyse</span>
-        <span class="btn btn-primary">Choose a file</span>
-      </label>
+
+      <figure class="instrument" id="instrument" title="Open the demo phrase">
+        <div class="inst-head">
+          <span class="inst-fact"><i>Sa</i><b id="heroSa">D</b></span>
+          <span class="inst-fact"><i>Scale</i><b id="heroScale">Bilawal</b></span>
+          <span class="inst-fact"><i>Tempo</i><b id="heroBpm">84</b></span>
+          <span class="inst-speed"><i>Speed</i><span class="inst-slider"><u></u></span><b>50%</b></span>
+        </div>
+        <canvas id="heroCanvas" aria-label="A phrase drawn as swaras: the melody line moves across lanes named Sa, Re, Ga and so on, with ornaments marked"></canvas>
+        <figcaption><span class="live"><i class="dot"></i>The built-in demo phrase, drawn live</span><span class="open">Open it<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h9m0 0L8.5 4.5M12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></figcaption>
+      </figure>
     </section>
 
-    <section class="shelf">
+    <section class="shelf wrap" id="shelf">
       <div class="shelf-head">
         <h2>Your songs</h2>
         <span class="muted" id="songCount"></span>
@@ -45,7 +67,82 @@
       <div id="jobs" class="jobs"></div>
       <div id="songs" class="songs"></div>
     </section>
+
+    <section class="stats wrap" aria-label="At a glance">
+      <div><strong>200</strong><span>pitch readings every second of singing</span></div>
+      <div><strong>25<small>%</small></strong><span>the slowest speed, still at the right pitch</span></div>
+      <div><strong>6</strong><span>kinds of ornament found and named</span></div>
+      <div><strong>12</strong><span>swaras, written in three notations</span></div>
+      <div><strong>0</strong><span>uploads: your songs stay on this computer</span></div>
+    </section>
+
+    <section class="how wrap" id="how">
+      <header class="sec-head">
+        <p class="eyebrow"><span>How it works</span></p>
+        <h2>From a song to its swaras</h2>
+        <p>Five steps, about a minute, once per song. After that everything is instant.</p>
+      </header>
+      <ol class="steps">
+        <li><div class="art" data-art="song"></div><span class="n">1</span><h3>The song</h3><p>Any mp3 you have. A full Bollywood mix, band and all.</p></li>
+        <li><div class="art" data-art="split"></div><span class="n">2</span><h3>The voice, lifted out</h3><p>The singer is separated from the instruments, so you can hear either alone.</p></li>
+        <li><div class="art" data-art="pitch"></div><span class="n">3</span><h3>Pitch, 200 times a second</h3><p>Fine enough to catch a murki note that lasts a twentieth of a second.</p></li>
+        <li><div class="art" data-art="sa"></div><span class="n">4</span><h3>Sa, scale and tempo</h3><p>Found from the voice and the band together. One click to correct.</p></li>
+        <li><div class="art" data-art="notes"></div><span class="n">5</span><h3>Swaras and ornaments</h3><p>Vibrato and wobble are folded into the swara they belong to. What is left is the melody.</p></li>
+      </ol>
+    </section>
+
+    <section class="band" id="ornaments">
+      <div class="wrap">
+        <header class="sec-head on-dark">
+          <p class="eyebrow"><span class="deva" lang="hi">अलंकार</span><span>Ornaments</span></p>
+          <h2>Six shapes a voice makes between swaras</h2>
+          <p>Each one is found in your song, named, ranked by difficulty and opened in a lens that shows the swaras it touches.</p>
+        </header>
+        <div class="orn-cards" id="ornCards"></div>
+      </div>
+    </section>
+
+    <section class="practice wrap" id="practice">
+      <div class="practice-text">
+        <p class="eyebrow"><span>Practice</span></p>
+        <h2>Break it down. Piece it together.</h2>
+        <p class="lead">A fast ornament is only a few swaras in a row. Hear the first one, then the first two, then three, until the whole thing is back, at a speed you can follow.</p>
+        <ul class="drills-list">
+          <li><b>Build it up</b><span>Step 1, then 1–2, then 1–2–3, each repeated, with a gap to sing back.</span></li>
+          <li><b>Speed ladder</b><span>The same loop at 40, 55, 70, 85 and 100%.</span></li>
+          <li><b>Call and response</b><span>It sings, you sing. Your pitch is drawn over the singer's.</span></li>
+          <li><b>Swaras vs singer</b><span>Crisp swaras from the guide voice, then the real thing.</span></li>
+        </ul>
+      </div>
+      <div class="buildup" id="buildup" aria-hidden="true"></div>
+    </section>
+
+    <section class="tools wrap" aria-label="What else it does">
+      <article><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11"/><path d="M16 9v7l5 3"/></svg><h3>Slow, not low</h3><p>Down to a quarter speed with the pitch untouched, so a swara still sounds like itself.</p></article>
+      <article><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 13a8 8 0 0 1 15-2m1-5v5h-5M24 19a8 8 0 0 1-15 2m-1 5v-5h5"/></svg><h3>Loops without a gap</h3><p>Drag across any passage. Edges snap to notes and the repeat is seamless.</p></article>
+      <article><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 20h4l3-8 4 12 3-9 2 5h6"/></svg><h3>A guide voice</h3><p>The app sings the swaras for you: the full line, crisp notes, or the plain tune.</p></article>
+      <article><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="12" y="4" width="8" height="15" rx="4"/><path d="M7 15a9 9 0 0 0 18 0M16 24v4"/></svg><h3>Sing along</h3><p>Your own pitch appears in green on the same lanes as the singer.</p></article>
+      <article><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 6v20M12 6v20M18 6v20M24 6v20" stroke-dasharray="1 0"/><path d="M4 16c4-3 6 3 10 0s6 3 10 0 3 1 4 0"/></svg><h3>Drone and click</h3><p>A Sa–Pa drone to hold your pitch, a click on the beat, and your own Sa if the song is too high.</p></article>
+      <article><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 5h14v22l-7-5-7 5z"/></svg><h3>Bookmarks</h3><p>Name the passages you are working on and come straight back to them.</p></article>
+    </section>
+
+    <section class="notation wrap" id="notation">
+      <header class="sec-head">
+        <p class="eyebrow"><span>Notation</span></p>
+        <h2>Twelve swaras, three ways to write them</h2>
+        <p>Switch at any time. The seven of the song's own scale are picked out; here it is Bilawal with Sa on C.</p>
+      </header>
+      <div class="keys12-wide" id="notationTable"></div>
+    </section>
   </main>
+
+  <footer class="site-foot">
+    <div class="wrap">
+      <span class="brand small"><svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><path d="M3 20c4.5 0 4.5-10 9-10s4.5 13 9 13 3.5-8 8-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><span>Swara Lens</span></span>
+      <span class="muted">Runs on this computer. Your songs never leave it.</span>
+      <span class="muted">Press <kbd>?</kbd> inside a song for the keyboard shortcuts.</span>
+    </div>
+  </footer>
 </div>
 
 <!-- ====================================================== player screen -->
@@ -120,9 +217,17 @@
           <div class="group" id="guideGroup">
             <span class="glabel">Guide plays</span>
             <div class="seg" id="guideStyle">
-              <button data-style="0" class="on" title="Follows every bend of the voice">Every bend</button>
+              <button data-style="0" class="on" title="Follows the drawn line: every slide and turn, held swaras steady">The line</button>
               <button data-style="1" title="Each swara of the ornament as a crisp separate note">Crisp swaras</button>
               <button data-style="2" title="Only the held notes: the tune without ornaments">Plain tune</button>
+            </div>
+          </div>
+          <div class="spacer"></div>
+          <div class="group">
+            <span class="glabel">Line</span>
+            <div class="seg" id="lineStyle">
+              <button data-line="smooth" class="on" title="The melody itself: held swaras drawn steady, vibrato and wobble left out (R)">Smooth</button>
+              <button data-line="exact" title="Every wobble of the voice, exactly as sung (R)">As sung</button>
             </div>
           </div>
         </div>
@@ -216,7 +321,8 @@
     <kbd>−</kbd> <kbd>=</kbd><span>Slower / faster by 5%</span>
     <kbd>1</kbd>–<kbd>4</kbd><span>Speed 25 / 50 / 75 / 100%</span>
     <kbd>G</kbd><span>Singer → both → guide</span>
-    <kbd>S</kbd><span>Guide: every bend → crisp swaras → plain tune</span>
+    <kbd>S</kbd><span>Guide: the line → crisp swaras → plain tune</span>
+    <kbd>R</kbd><span>Line: smooth ↔ exactly as sung</span>
     <kbd>N</kbd> <kbd>B</kbd><span>Next / previous ornament</span>
     <kbd>D</kbd> <kbd>C</kbd> <kbd>M</kbd><span>Drone, click, sing along</span>
     <kbd>Z</kbd> <kbd>X</kbd><span>Zoom out / in</span>

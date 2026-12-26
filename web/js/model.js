@@ -20,7 +20,13 @@ export class Song {
     this.title = user.title || a.title;
     this.duration = a.duration;
     this.hop = a.hop;
-    this.f0 = /** @type {Float32Array} */ (a.f0);
+    // Two versions of the melody: `raw` is every wobble the singer made, `smooth`
+    // is the melody itself (held swaras flat, vibrato and consonants taken out).
+    // `line` is whichever one is being shown; everything that reads pitch uses it.
+    this.raw = /** @type {Float32Array} */ (a.f0);
+    this.smooth = /** @type {Float32Array} */ (a.smooth || a.f0);
+    this.exact = false;
+    this.line = this.smooth;
     this.steps = /** @type {Float32Array} */ (a.steps);
     this.plain = /** @type {Float32Array} */ (a.plain);
     this.energy = /** @type {Float32Array} */ (a.energy);
@@ -30,6 +36,11 @@ export class Song {
     this.ornaments.forEach((o, i) => { o.index = i; });
     this.phrases = /** @type {number[][]} */ (a.phrases);
     this.anchors = /** @type {any[][]} */ (a.anchors);
+    // every swara the melody lands on or touches, in order: [start, end, grid pitch]
+    this.marks = this.anchors.map((x) => {
+      const half = x[2] === 'P' ? x[3] / 2 : 0.03;
+      return [x[0] - half, x[0] + half, Math.round(x[1])];
+    }).sort((x, y) => x[0] - y[0]);
     this.tuning = a.tuningSemis;
     this.scales = scales;
     this.autoSaK = Math.round(a.tonic.midi - this.tuning);
@@ -121,13 +132,40 @@ export class Song {
     this._derive();
   }
 
+  /** Show the melody as sung (true) or smoothed to its swaras (false). */
+  setExact(on) {
+    this.exact = !!on;
+    this.line = this.exact ? this.raw : this.smooth;
+  }
+
+  /**
+   * The swara being sung at time t, with its neighbours.
+   * `on` is false in the slide between two swaras and in silence.
+   * @returns {{i:number, k:number, on:boolean, silent:boolean, frac:number}|null}
+   */
+  swaraAt(t) {
+    const m = this.marks;
+    let lo = 0;
+    let hi = m.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (m[mid][0] <= t) lo = mid + 1; else hi = mid;
+    }
+    const i = lo - 1;
+    if (i < 0) return null;
+    const [a, b, k] = m[i];
+    const on = t <= b;
+    const silent = !on && this.gridAt(t) <= 0 && t - b > 0.12;
+    return { i, k, on, silent, frac: Math.min(1, (t - a) / Math.max(0.01, b - a)) };
+  }
+
   /** Pitch (grid units, 0 if unvoiced) at time t. */
   gridAt(t) {
     const f = t / this.hop;
     const i = Math.floor(f);
-    if (i < 0 || i + 1 >= this.f0.length) return 0;
-    const m0 = this.f0[i];
-    const m1 = this.f0[i + 1];
+    if (i < 0 || i + 1 >= this.line.length) return 0;
+    const m0 = this.line[i];
+    const m1 = this.line[i + 1];
     if (m0 <= 0) return 0;
     return (m1 > 0 ? m0 + (m1 - m0) * (f - i) : m0) - this.tuning;
   }
