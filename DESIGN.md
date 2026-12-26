@@ -602,14 +602,16 @@ radial-spike mark the document mentions is deliberately not used; the app has it
 
 | The brief says | In Swara Lens |
 | --- | --- |
-| Cream canvas `{colors.canvas}` is the floor | The page, the library screen and the top bar of the player |
+| Cream canvas `{colors.canvas}` is the floor | The page, the home screen and the top bar of the player |
 | Dark product surfaces `{colors.surface-dark}` carry the product | The swara view, minimap, transport and the ornament lens canvas: the instrument is the dark surface |
 | Light cream cards `{colors.surface-card}` | Song cards, the ornament finder, bookmarks and the lens panel |
 | Coral `{colors.primary}` is scarce | One primary button per screen (Choose a file, Build it up), the Play button, the playhead and the Sa line |
 | Serif display, humanist sans body | Cormorant Garamond 500 for titles and written sargam, Inter for everything else, JetBrains Mono for times |
 | `{colors.accent-teal}` and `{colors.accent-amber}` as accents | Teal is always *your* voice (the microphone trace, "Your turn"); amber is always an ornament |
 | Radius scale 8 / 12 / 16 / pill | Buttons 8, cards 12, the visualiser 16, chips and badges pill |
-| Colour-block first, shadow rare | Only popovers carry a shadow |
+| Colour-block first, shadow rare | Only popovers and the live preview on the home page carry a shadow |
+| Cream and dark bands alternate down a page | The home page: cream hero and steps, one dark band for the six ornaments, cream again for practice and notation |
+| Simple line-art illustration | Every picture on the home page is drawn from the app's own shapes (pitch lines, swara lanes, the twelve-swara wheel) in ink and coral; there are no photographs or stock icons |
 | Display weight never bold | Headings stay at 500; emphasis comes from size |
 
 Fonts are open-licence substitutes for the licensed faces the brief names, and are served from
@@ -620,4 +622,6 @@ Two things the brief does not cover were decided for this app:
 - **Canvas text.** Swara names inside the dark view use Inter at 500 in `{colors.on-dark}`; swaras outside
   the scale drop to `{colors.on-dark-soft}`. Komal swaras are underlined, tivra Ma carries a tick, and
   octave dots sit above or below, following Bhatkhande notation.
-- **Motion.** The view scrolls with the music and nothing else moves. There are no decorative animations.
+- **Motion.** In the player the view scrolls with the music and nothing else moves. The home page
+  plays the demo phrase in a live preview and turns a faint swara wheel behind it very slowly; both
+  stop under `prefers-reduced-motion`, and the preview pauses when it is off screen.

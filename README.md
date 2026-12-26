@@ -2,8 +2,8 @@
 
 **See every swara. Slow down every gamaka.**
 
-Swara Lens takes a song, lifts the voice out of it, and draws what the singer actually sang: every
-note, slide and shake on a swara grid, with Sa, the scale and the tempo worked out for you. Then it
+Swara Lens takes a song, lifts the voice out of it, and draws the melody the singer sang: every
+swara, slide and shake on a swara grid, with Sa, the scale and the tempo worked out for you. Then it
 lets you slow a passage down, loop it, take an ornament apart into its swaras, and rebuild it one
 step at a time until you can sing it.
 
@@ -13,6 +13,8 @@ by too quickly to hear.
 ![The player: a harkat opened in the ornament lens](docs/screenshot.jpg)
 
 Everything runs on your own computer. Your songs are never uploaded anywhere.
+
+![The home page: a live drawing of the demo phrase](docs/home.jpg)
 
 ## Quick start
 
@@ -66,18 +68,24 @@ Press `Ctrl+C` in the terminal to stop the app.
 - Finds **Sa**, the tuning, and the nearest parent scale, named as a Hindustani thaat, a Carnatic
   melakarta and a Western mode.
 - Finds the **tempo** and beat positions.
+- Folds vibrato, wobble and small pulls into the swara they belong to, so a held note is one swara
+  and one steady line, and consonants do not show up as dips.
 - Writes the melody out as swaras and marks the ornaments: **meend** (slide), **kan** (grace touch),
   **andolan** (slow swing), **gamak** (heavy shake), **murki** (quick cluster) and **harkat** (longer
   run), each with the swaras it passes through and a difficulty from 1 to 5.
 
 **The player**
 
-- A scrolling swara view: the pitch line over one lane per swara, with held notes, ornaments, beats,
+- A scrolling swara view: the melody line over one lane per swara, with held notes, ornaments, beats,
   phrase breaks, a written sargam strip, and a map of the whole song. Scroll, drag and zoom freely.
+- The swara being sung is always lit: its lane glows, its name rides on the playhead, and a large
+  *previous › now › next* display sits in the corner.
+- The line is drawn **Smooth** (the melody, steady on each swara) or **As sung** (every wobble of
+  the voice, exactly as tracked). `R` switches between them.
 - Slow down to 25% without changing pitch. Gapless looping of any passage, with loop edges that snap
   to note and phrase boundaries.
 - Three ways to listen: the singer, the singer plus a guide voice, or the guide alone. The guide can
-  follow every bend, play each swara as a crisp separate note, or play only the plain tune.
+  follow the line, play each swara as a crisp separate note, or play only the plain tune.
 - The ornament lens and its four drills: build-up, speed ladder, call and response, swaras vs singer.
 - Sing along with your microphone and see your pitch against the singer's.
 - A Sa–Pa drone and a metronome click that follow the song.
@@ -102,7 +110,8 @@ Press `Ctrl+C` in the terminal to stop the app.
 | `-` `=` | Slower / faster by 5% |
 | `1` `2` `3` `4` | Speed 25 / 50 / 75 / 100% |
 | `G` | Singer → both → guide |
-| `S` | Guide plays: every bend → crisp swaras → plain tune |
+| `S` | Guide plays: the line → crisp swaras → plain tune |
+| `R` | Line: smooth ↔ exactly as sung |
 | `N` `B` | Next / previous ornament |
 | `D` `C` `M` | Drone, click, sing along |
 | `Z` `X` | Zoom out / in |
@@ -120,10 +129,12 @@ ornament, scroll to move, pinch or `⌘`-scroll to zoom in time, `⌥`-scroll to
 | Track the pitch | `swaralens/pitch.py` | [CREPE](https://github.com/maxrmorrison/torchcrepe) gives a robust, octave-correct track; a short-window autocorrelation (about three pitch periods) then sharpens it so fast ornaments are not smeared. Pitch that is only an instrument leaking into the vocal track is recognised and dropped. |
 | Find Sa and the scale | `swaralens/tonic.py` | Candidates for Sa are scored on the key of the accompaniment, the notes the singer holds longest, and the notes phrases end on. |
 | Find the beat | `swaralens/rhythm.py` | librosa's beat tracker on the accompaniment. |
-| Notes and ornaments | `swaralens/transcribe.py` | Held notes are separated from movement; the movement between them is classified by its shape, speed and range. Consonants and syllable onsets are detected and not mistaken for ornaments. |
+| Notes and ornaments | `swaralens/transcribe.py` | The voice only counts as having left a swara once it is most of the way to the next one, so vibrato, wobble and small pulls stay one note. Movement between notes is classified by its shape, speed and range. Consonants and syllable onsets are detected and not mistaken for ornaments. The same pass produces the smooth line that is drawn. |
 | Play it back | `web/js/engine.js` | [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) runs as a WebAssembly audio worklet. The stretcher, the guide synth and the playhead all read one shared time map, which keeps them locked together at any speed. |
 
 Each analysed song is a folder in `library/` holding the two stems as FLAC and one `analysis.json`.
+When the note model improves, older songs are brought up to date from the pitch already stored in
+them the next time the app starts: it takes a second and nothing is re-analysed.
 The player is plain JavaScript modules and Canvas: there is no build step.
 
 ## How far to trust it
@@ -135,13 +146,18 @@ What has been measured:
 - **Playback**: the pitch coming out of the speakers matches the drawn line at the playhead to
   within about 1 cent at 100%, 50% and 25% speed, and loops repeat without a gap.
 - **A real song** (Arijit Singh's *Phir Le Aya Dil*): Sa comes out as G, the same key a published
-  chord chart gives.
+  chord chart gives. The smooth line stays within 0.11 of a semitone of the sung pitch half the
+  time, and sits exactly on a swara for about two thirds of the singing.
 
 What to keep in mind:
 
 - **Ornament detection is a best guess.** It finds the real ones, and it also flags some ordinary
   movement between syllables, mostly as short kans and murkis. Sorting by *Hardest first* puts the
-  substantial ones at the top. The drawn pitch line is the ground truth: trust it over the labels.
+  substantial ones at the top. The pitch line is the ground truth: trust it over the labels.
+- **The smooth line is a reading of the voice, not the voice.** It leaves out vibrato and anything
+  within about half a semitone of a held swara, on purpose. Switch to **As sung** to see exactly
+  what was tracked; a fine shade the singer meant (a slightly flat komal, an andolan that barely
+  moves) lives there.
 - **The scale is the nearest parent scale, not a raga.** Film songs borrow notes freely; the scale
   panel shows which swaras are used and how much.
 - **Tempo can come out as a multiple** of the beat you feel (half, double, or 3:2 in songs with a
@@ -168,8 +184,8 @@ server on another port, and `python -m swaralens demo` regenerates the demo clip
 .venv/bin/python -m pytest
 ```
 
-The tests synthesise voices with known answers (a glide, an andolan, a murki of 60 ms notes, a known
-Sa and tempo) and check that the analyser recovers them.
+The tests synthesise voices with known answers (a glide, an andolan, a murki of 60 ms notes, a held
+note that wobbles, a known Sa and tempo) and check that the analyser recovers them.
 
 ## Project layout
 
@@ -177,7 +193,7 @@ Sa and tempo) and check that the analyser recovers them.
 run.sh            set up and start
 swaralens/        the analyser and the local server (Python)
 web/              the player (HTML, CSS, JavaScript modules, no build step)
-  js/             engine (playback), view (canvas), lens (drills), model, swara names
+  js/             engine (playback), view (canvas), lens (drills), home (home page), model, swara names
   vendor/         Signalsmith Stretch
   fonts/          self-hosted open-licence fonts
 demo/             a short synthetic clip (original, generated by swaralens/synth.py)
