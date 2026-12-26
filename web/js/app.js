@@ -587,6 +587,7 @@ async function setMic(on) {
 
 function setFollow(/** @type {boolean} */ on) {
   view.follow = on;
+  if (on) view.autoPitch = true;
   $('followBtn').hidden = on;
 }
 

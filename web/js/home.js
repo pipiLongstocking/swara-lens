@@ -495,10 +495,11 @@ function stepArt(kind) {
     }).join('');
     return `<svg viewBox="0 0 200 96"><circle cx="100" cy="48" r="34" class="ring"/><polygon points="${poly}" class="poly"/>${ticks}<circle cx="100" cy="14" r="7" class="halo"/><text x="100" y="52" class="mid">Sa</text><text x="150" y="30" class="cap">SCALE</text><text x="150" y="42" class="capv">Bilawal</text><text x="150" y="62" class="cap">TEMPO</text><text x="150" y="74" class="capv">84</text></svg>`;
   }
-  // notes: the wobbly line settles onto flat swaras
+  // notes: the line keeps its small movements; the pills say which swara each stretch is
   const pills = [[0, 0.2, 1], [0.2, 0.36, 2], [0.36, 0.46, 3], [0.46, 0.56, 2], [0.56, 0.66, 1], [0.66, 0.76, 2], [0.76, 1, 0]].map(([a, b, lv]) => (
     `<rect x="${(box.x + a * box.w + 1).toFixed(1)}" y="${(box.y + (1 - lv / 3) * box.h - 6).toFixed(1)}" width="${((b - a) * box.w - 2).toFixed(1)}" height="12" rx="5" class="pill"/>`)).join('');
-  return `<svg viewBox="0 0 200 96">${lanes}<rect x="${box.x + 0.36 * box.w}" y="14" width="${0.4 * box.w}" height="70" class="band"/>${pills}<path d="${tracePath(wobble, 0, 1, box, 0, 3)}" class="ghost"/><path d="${tracePath(tune, 0, 1, box, 0, 3)}" class="coralline"/></svg>`;
+  const gentle = (/** @type {number} */ x) => tune(x) + 0.14 * Math.sin(x * 70);
+  return `<svg viewBox="0 0 200 96">${lanes}<rect x="${box.x + 0.36 * box.w}" y="14" width="${0.4 * box.w}" height="70" class="band"/>${pills}<path d="${tracePath(gentle, 0, 1, box, 0, 3)}" class="coralline"/></svg>`;
 }
 
 function buildUp() {
@@ -531,7 +532,7 @@ function notationTable() {
     + row('Hindustani', (k) => swaraHtml(k, 'hindustani', 0), 'big')
     + row('Carnatic', (k) => swaraHtml(k, 'carnatic', 0))
     + row('Western', (k) => swaraHtml(k, 'western', 0))
-    + row('Harmonium', (k) => harmoniumName(k).replace('Safed', 'S').replace('Kali', 'K'), 'small');
+    + row('Harmonium', (k) => harmoniumName(k).replace(' ', '<br>'), 'small');
 }
 
 /** Rings, spokes and the scale's shape, large and faint behind the hero. */

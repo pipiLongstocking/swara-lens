@@ -20,8 +20,8 @@ export class Song {
     this.title = user.title || a.title;
     this.duration = a.duration;
     this.hop = a.hop;
-    // Two versions of the melody: `raw` is every wobble the singer made, `smooth`
-    // is the melody itself (held swaras flat, vibrato and consonants taken out).
+    // Two versions of the melody: `raw` is the pitch exactly as tracked, `smooth`
+    // is the same line without consonant dips and frame-to-frame jitter.
     // `line` is whichever one is being shown; everything that reads pitch uses it.
     this.raw = /** @type {Float32Array} */ (a.f0);
     this.smooth = /** @type {Float32Array} */ (a.smooth || a.f0);
@@ -36,11 +36,19 @@ export class Song {
     this.ornaments.forEach((o, i) => { o.index = i; });
     this.phrases = /** @type {number[][]} */ (a.phrases);
     this.anchors = /** @type {any[][]} */ (a.anchors);
-    // every swara the melody lands on or touches, in order: [start, end, grid pitch]
+    // every swara the melody lands on or touches, in order:
+    // [start, end, swara on the grid, 1 for a touch (0 for a note), exact pitch]
     this.marks = this.anchors.map((x) => {
       const half = x[2] === 'P' ? x[3] / 2 : 0.03;
-      return [x[0] - half, x[0] + half, Math.round(x[1])];
+      return [x[0] - half, x[0] + half, Math.round(x[1]), x[2] === 'P' ? 0 : 1, x[1]];
     }).sort((x, y) => x[0] - y[0]);
+    // the first swara of each phrase: these are always written out
+    this.openers = new Set();
+    let mi = 0;
+    for (const p of this.phrases) {
+      while (mi < this.marks.length && this.marks[mi][1] < p[0]) mi++;
+      if (mi < this.marks.length && this.marks[mi][0] < p[1]) this.openers.add(mi);
+    }
     this.tuning = a.tuningSemis;
     this.scales = scales;
     this.autoSaK = Math.round(a.tonic.midi - this.tuning);

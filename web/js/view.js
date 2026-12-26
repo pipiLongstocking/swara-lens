@@ -15,7 +15,8 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const GUTTER = 54;
 const RULER = 24;
-const STRIP = 34;
+const STRIP = 46;
+const ROW_MIN = 23;      // px a swara lane gets by default, so names have room
 
 const rgba = (hex, a) => {
   const n = parseInt(hex.slice(1), 16);
@@ -123,6 +124,7 @@ export class View {
     this.gLo = 48;
     this.gHi = 72;
     this.follow = true;
+    this.autoPitch = true;     // slide the lanes up and down to keep the melody in view
     this.snap = true;
     this.guideStyle = 0;
     this.showGuide = false;
@@ -152,16 +154,72 @@ export class View {
     this.fitPitch();
   }
 
+  /**
+   * Choose how many swaras fit on screen. The whole range of a song is often
+   * two octaves, which squeezes the lanes; instead each lane gets a readable
+   * height and the view slides up and down with the melody (see _followPitch).
+   */
   fitPitch() {
     const s = this.song;
     if (!s) return;
-    this.gLo = Math.floor(s.gLo) - 2.5;
-    this.gHi = Math.ceil(s.gHi) + 2.5;
-    if (this.gHi - this.gLo < 14) {
-      const mid = (this.gHi + this.gLo) / 2;
-      this.gLo = mid - 7;
-      this.gHi = mid + 7;
+    const lo = Math.floor(s.gLo) - 2.5;
+    const hi = Math.ceil(s.gHi) + 2.5;
+    const span = Math.max(14, Math.min(hi - lo, (this.hgt ? this.plotH : 440) / ROW_MIN));
+    const mid = span >= hi - lo ? (lo + hi) / 2 : this._visibleMid() ?? (lo + hi) / 2;
+    this.gLo = mid - span / 2;
+    this.gHi = mid + span / 2;
+    this.autoPitch = true;
+    this._clampPitch();
+  }
+
+  _clampPitch() {
+    const s = this.song;
+    if (!s) return;
+    const lo = Math.floor(s.gLo) - 2.5;
+    const hi = Math.ceil(s.gHi) + 2.5;
+    const span = this.gHi - this.gLo;
+    if (span >= hi - lo) return;
+    const at = Math.max(lo, Math.min(hi - span, this.gLo));
+    this.gLo = at;
+    this.gHi = at + span;
+  }
+
+  /** Middle of what is sung in the visible stretch of time, or null if nothing is. */
+  _visibleMid() {
+    const s = this.song;
+    if (!s) return null;
+    const line = s.line;
+    const i0 = Math.max(0, Math.floor(this.t0 / s.hop));
+    const i1 = Math.min(line.length, Math.ceil(this.t1 / s.hop));
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = i0; i < i1; i += 4) {
+      const m = line[i];
+      if (m > 0) {
+        if (m < lo) lo = m;
+        if (m > hi) hi = m;
+      }
     }
+    if (hi < 0) return null;
+    return (lo + hi) / 2 - s.tuning;
+  }
+
+  /** Ease the lanes towards the melody on screen. Stops once the listener moves them. */
+  _followPitch(pos) {
+    const s = this.song;
+    if (!s || !this.autoPitch || this.drag) return;
+    const span = this.gHi - this.gLo;
+    let mid = this._visibleMid();
+    if (mid === null) return;
+    // if even the visible stretch is taller than the window, stay with the voice
+    const g = s.gridAt(pos);
+    if (g > 0) mid = Math.max(g - span / 2 + 3, Math.min(g + span / 2 - 3, mid));
+    const want = mid - span / 2;
+    const diff = want - this.gLo;
+    if (Math.abs(diff) < 0.75) return;                 // do not chase small changes
+    this.gLo += diff * 0.06;
+    this.gHi = this.gLo + span;
+    this._clampPitch();
   }
 
   // ------------------------------------------------------------- geometry
@@ -253,6 +311,7 @@ export class View {
         const shift = (p.y - d.y) / this.rowH;
         this.gLo = d.lo + shift;
         this.gHi = d.hi + shift;
+        this.autoPitch = false;            // the listener has chosen where to look
       } else if (d.kind === 'edge') {
         const loop = this.engine.loop;
         if (!loop) return;
@@ -359,6 +418,7 @@ export class View {
       }
       this.clampT0();
     }
+    this._followPitch(pos);
 
     const X = this.X;
     const Y = this.Y;
@@ -452,13 +512,7 @@ export class View {
 
     // held notes
     const pillH = Math.max(5, Math.min(22, rowH * 0.74));
-    const labelPills = rowH >= 13 && this.pps >= 45;
-    const labelSize = Math.max(10.5, Math.min(15, rowH * 0.6));
-    const labelFont = `600 ${labelSize}px ${FONT}`;
-    /** @type {{x:number,y:number,n:number[],live:boolean}[]} */
-    const labels = [];
-    let labelRight = -1e9;
-    let labelY = 0;
+    const labelSize = Math.max(11, Math.min(15, rowH * 0.62));
     let ni = lowerBoundBy(s.notes, t0 - 30, 0);
     for (; ni < s.notes.length; ni++) {
       const n = s.notes[ni];
@@ -472,13 +526,6 @@ export class View {
         : s.inScale(n[2]) ? 'rgba(250,249,245,0.13)' : rgba(C.amber, 0.22);
       roundRect(ctx, x, y - pillH / 2, ww, pillH, Math.min(pillH / 2, 6));
       ctx.fill();
-      // the name sits just above the note, clear of the line that runs through it
-      const ly = y - pillH / 2 - labelSize * 0.5 - 1;
-      if (labelPills && (x > labelRight + 3 || Math.abs(ly - labelY) > labelSize)) {
-        labels.push({ x: x + 1, y: ly, n, live });
-        labelRight = x + labelSize * 1.9;
-        labelY = ly;
-      }
     }
 
     // guide style overlay (what the synth will play, when it is not the exact line)
@@ -497,23 +544,7 @@ export class View {
     }
 
     // swara names, on top of the line
-    ctx.font = labelFont;
-    for (const l of labels) {
-      ctx.fillStyle = l.live ? '#f3b9a2' : s.inScale(l.n[2]) ? 'rgba(250,249,245,0.9)' : C.amber;
-      const lw = drawSwara(ctx, l.n[2] - s.saK, s.notation, s.saPc, l.x, l.y, 'left');
-      if (l.n[4]) {
-        // a held note that carries vibrato: the line is drawn steady, this says so
-        const vx = l.x + lw + 4;
-        ctx.strokeStyle = l.live ? '#f3b9a2' : 'rgba(250,249,245,0.5)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        for (let i = 0; i <= 12; i++) {
-          const yy = l.y + Math.sin((i / 12) * Math.PI * 4) * 2.2;
-          if (i) ctx.lineTo(vx + i, yy); else ctx.moveTo(vx, yy);
-        }
-        ctx.stroke();
-      }
-    }
+    if (this.pps >= 45) this._drawNames(ctx, s, X, Y, t0, t1, pos, ghost, pillH, labelSize, top, bottom);
 
     // your voice
     if (this.mic.length) {
@@ -586,19 +617,7 @@ export class View {
       ctx.fillStyle = rgba(C.amber, this.selected === o ? 0.9 : 0.45);
       ctx.fillRect(X(o.t0), bottom + STRIP - 5, Math.max(2, X(o.t1) - X(o.t0)), 2);
     }
-    ctx.font = `500 12.5px ${FONT}`;
-    let right = -1e9;
-    ni = lowerBoundBy(s.notes, t0 - 30, 0);
-    for (; ni < s.notes.length; ni++) {
-      const n = s.notes[ni];
-      if (n[0] > t1) break;
-      if (n[1] < t0) continue;
-      const x = X(n[0]);
-      if (x < right + 5) continue;
-      const active = pos >= n[0] && pos < n[1];
-      ctx.fillStyle = active ? C.coral : s.inScale(n[2]) ? 'rgba(250,249,245,0.78)' : C.amber;
-      right = x + drawSwara(ctx, n[2] - s.saK, s.notation, s.saPc, x, bottom + STRIP / 2 - 2, 'left');
-    }
+    this._drawStrip(ctx, s, X, t0, t1, pos, bottom);
 
     // playhead
     const px = X(pos);
@@ -672,7 +691,8 @@ export class View {
       if (y < top + 6 || y > bottom - 6) continue;
       const inScale = s.inScale(k);
       const lit = k === nowK;
-      if (!inScale && rowH < 15 && !lit) continue;
+      // when lanes are tight only the song's own swaras are named, so they can be read
+      if (!inScale && rowH < 26 && !lit) continue;
       if (lit) {
         ctx.fillStyle = now.on ? C.coral : rgba(C.coral, 0.55);
         roundRect(ctx, 5, y - Math.min(11, rowH / 2 - 1), GUTTER - 10, Math.min(22, rowH - 2), 7);
@@ -685,6 +705,140 @@ export class View {
 
     // "now" read-out: the swara being sung, large, between the one before and the one after
     this._drawNow(ctx, s, now, w);
+  }
+
+  /**
+   * Swara names on the plot: every note, and every touch between notes.
+   * A name goes on the side the line did not come from; if that spot is taken
+   * it tries the other side, and is left out only when both are.
+   */
+  _drawNames(ctx, s, X, Y, t0, t1, pos, ghost, pillH, size, top, bottom) {
+    const marks = s.marks;
+    const touches = this.pps >= 70;
+    const small = Math.max(10, size - 1.5);
+    /** @type {number[][]} */
+    const taken = [];
+    const free = (x, y, w, h) => {
+      if (y - h / 2 < top + 2 || y + h / 2 > bottom - 2) return false;
+      for (const b of taken) {
+        if (x < b[0] + b[2] + 3 && x + w + 3 > b[0] && Math.abs(y - b[1]) < (h + b[3]) / 2 + 1) return false;
+      }
+      return true;
+    };
+    let i0 = 0;
+    let hi = marks.length;
+    while (i0 < hi) {
+      const mid = (i0 + hi) >> 1;
+      if (marks[mid][1] < t0) i0 = mid + 1; else hi = mid;
+    }
+    /** @type {{i:number,x:number,y:number,w:number,touch:number,live:boolean,dot:number[]|null}[]} */
+    const out = [];
+    // phrase openers first, then the other notes, then touches: that is the order
+    // in which a name may be left out when there is no room
+    for (const pass of [0, 1, 2]) {
+      for (let i = i0; i < marks.length; i++) {
+        const m = marks[i];
+        if (m[0] > t1 + 1) break;
+        const opener = s.openers.has(i);
+        if ((pass === 0) !== opener && pass !== 2) continue;
+        if (pass === 2 ? (!m[3] || opener) : m[3] && !opener) continue;
+        if (m[3] && !touches && !opener) continue;
+        ctx.font = `600 ${m[3] ? small : size}px ${FONT}`;
+        const h = (m[3] ? small : size) + 3;
+        const w = drawSwara(ctx, m[2] - s.saK, s.notation, s.saPc, -9999, -9999, 'left');
+        const live = !ghost && pos >= m[0] && pos < m[1];
+        let x;
+        let above;
+        let below;
+        let dot = null;
+        if (m[3]) {
+          // a touch: named at the turning point itself
+          const tm = (m[0] + m[1]) / 2;
+          const g = s.gridAt(tm) || m[4];
+          const peak = g >= (s.gridAt(tm - 0.05) || g) && g >= (s.gridAt(tm + 0.05) || g);
+          dot = [X(tm), Y(g)];
+          x = dot[0] - w / 2;
+          above = dot[1] - h / 2 - 6;
+          below = dot[1] + h / 2 + 6;
+          if (!peak) [above, below] = [below, above];
+        } else {
+          // a note that began off screen keeps its name at the left edge
+          x = Math.max(X(m[0]) + 1, Math.min(GUTTER + 8, X(m[1]) - w - 6));
+          const y = Y(m[2]);
+          const before = s.gridAt(m[0] - 0.04);
+          above = y - pillH / 2 - h / 2;
+          below = y + pillH / 2 + h / 2;
+          if (before > m[2] + 0.5) [above, below] = [below, above];   // the line arrives from above
+        }
+        const y = free(x, above, w, h) ? above : free(x, below, w, h) ? below : null;
+        if (y === null) {
+          if (dot) out.push({ i, x: 0, y: 0, w: 0, touch: 1, live, dot });
+          continue;
+        }
+        taken.push([x, y, w, h]);
+        out.push({ i, x, y, w, touch: m[3], live, dot });
+      }
+    }
+    for (const l of out) {
+      const m = marks[l.i];
+      if (l.dot) {
+        ctx.fillStyle = C.bg;
+        ctx.beginPath();
+        ctx.arc(l.dot[0], l.dot[1], 4, 0, 6.3);
+        ctx.fill();
+        ctx.fillStyle = l.live ? C.coral : C.amber;
+        ctx.beginPath();
+        ctx.arc(l.dot[0], l.dot[1], 2.6, 0, 6.3);
+        ctx.fill();
+      }
+      if (!l.w) continue;
+      const h = (l.touch ? small : size) + 3;
+      ctx.fillStyle = 'rgba(24,23,21,0.62)';
+      roundRect(ctx, l.x - 3, l.y - h / 2, l.w + 6, h, 4);
+      ctx.fill();
+      ctx.font = `600 ${l.touch ? small : size}px ${FONT}`;
+      ctx.fillStyle = l.live ? '#f3b9a2' : !s.inScale(m[2]) ? C.amber
+        : l.touch ? 'rgba(250,249,245,0.78)' : 'rgba(250,249,245,0.95)';
+      drawSwara(ctx, m[2] - s.saK, s.notation, s.saPc, l.x, l.y, 'left');
+    }
+  }
+
+  /**
+   * The melody written out under the plot. Notes are full size on the lower
+   * line; touches are small and raised, the way kan swaras are written. When
+   * swaras come too fast to fit under their own moment they run on to the
+   * right, so a fast passage is still written out in full.
+   */
+  _drawStrip(ctx, s, X, t0, t1, pos, bottom) {
+    const marks = s.marks;
+    const baseY = bottom + 28;
+    const touchY = bottom + 12;
+    ctx.fillStyle = 'rgba(250,249,245,0.16)';
+    for (const p of s.phrases) {
+      if (p[1] < t0 || p[0] > t1) continue;
+      ctx.fillRect(Math.round(X(p[0])) - 4, bottom + 8, 1, STRIP - 20);
+    }
+    let i = 0;
+    let hi = marks.length;
+    while (i < hi) {
+      const mid = (i + hi) >> 1;
+      if (marks[mid][1] < t0 - 2) i = mid + 1; else hi = mid;
+    }
+    let right = -1e9;
+    let rightTouch = -1e9;
+    for (; i < marks.length; i++) {
+      const m = marks[i];
+      if (m[0] > t1) break;
+      const active = pos >= m[0] && pos < m[1];
+      const touch = m[3] === 1;
+      ctx.font = touch ? `500 10.5px ${FONT}` : `500 14px ${FONT}`;
+      const at = X(touch ? (m[0] + m[1]) / 2 : m[0]);
+      const x = Math.max(at, (touch ? rightTouch : right) + (touch ? 4 : 6));
+      ctx.fillStyle = active ? C.coral : touch ? C.amber
+        : s.inScale(m[2]) ? 'rgba(250,249,245,0.86)' : C.amber;
+      const w = drawSwara(ctx, m[2] - s.saK, s.notation, s.saPc, x, touch ? touchY : baseY, 'left');
+      if (touch) rightTouch = x + w; else right = x + w;
+    }
   }
 
   /** The swara's name, riding on the playhead. */
