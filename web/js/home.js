@@ -5,8 +5,9 @@
 
 import { api, decodeAnalysis } from './store.js';
 import { Song } from './model.js';
-import { C, drawLanes, fitCanvas, roundRect, strokeContour } from './view.js';
+import { C, drawLanes, drawWheel, fitCanvas, roundRect, strokeContour, wheelPad } from './view.js';
 import { drawSwara, harmoniumName, ORNAMENT_INFO, swaraHtml } from './swara.js';
+import { initMotion, still } from './motion.js';
 
 const FONT = '"Inter", system-ui, sans-serif';
 const SERIF = '"Cormorant Garamond", "Iowan Old Style", Georgia, serif';
@@ -198,17 +199,6 @@ class Preview {
       ctx.strokeStyle = C.ink;
       ctx.lineWidth = 1.5;
       ctx.stroke();
-      if (nowK !== null && now) {
-        ctx.font = `700 16px ${FONT}`;
-        const tw = drawSwara(ctx, nowK - s.saK, 'hindustani', s.saPc, -999, -999, 'left');
-        const bw = tw + 20;
-        const by = y - 42 < top + 26 ? y + 14 : y - 42;
-        ctx.fillStyle = now.on ? C.coral : '#8a5a48';
-        roundRect(ctx, headX - bw - 9, by, bw, 30, 9);
-        ctx.fill();
-        ctx.fillStyle = now.on ? '#1c1310' : 'rgba(250,249,245,0.85)';
-        drawSwara(ctx, nowK - s.saK, 'hindustani', s.saPc, headX - 9 - bw / 2, by + 15, 'center');
-      }
     }
     ctx.restore();
 
@@ -231,74 +221,12 @@ class Preview {
       drawSwara(ctx, k - s.saK, 'hindustani', s.saPc, GUT - 10, y, 'right');
     }
 
-    this._wheel(ctx, s, nowK, now ? now.on : false, w - 66, top + 70, 40);
+    // the swara wheel sits over what has already been sung, as it does in the player
+    const r = Math.max(28, Math.min(58, (bottom - top) * 0.17, ((w - GUT) * 0.33 - 20) / 2 - wheelPad(40)));
+    drawWheel(ctx, s, pos, GUT + 10 + wheelPad(r) + r, top + 28 + wheelPad(r) + r, r);
     // the glass fades away while nobody is singing
     this.lensA = this.still ? 1 : this.lensA + ((g > 0 ? 1 : 0) - this.lensA) * 0.07;
     if (w >= 470 && h >= 330 && this.lensA > 0.02) this._lens(ctx, s, pos, g, headX, g > 0 ? Y(g) : 0, w - 84, bottom - 82, 64, pps, rowH);
-  }
-
-  /** The twelve swaras on a circle, the scale as a shape inside it. */
-  _wheel(ctx, s, nowK, on, cx, cy, r) {
-    ctx.fillStyle = 'rgba(24,23,21,0.9)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r + 18, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(250,249,245,0.1)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, TAU);
-    ctx.stroke();
-    const at = (/** @type {number} */ k) => {
-      const a = -Math.PI / 2 + (k / 12) * TAU;
-      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
-    };
-    ctx.beginPath();
-    let started = false;
-    for (let k = 0; k < 12; k++) {
-      if (!s.scale.inScale[k]) continue;
-      const [x, y] = at(k);
-      if (started) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-      started = true;
-    }
-    ctx.closePath();
-    ctx.fillStyle = rgba(C.coral, 0.1);
-    ctx.fill();
-    ctx.strokeStyle = rgba(C.coral, 0.55);
-    ctx.stroke();
-    const rel = nowK === null ? -1 : (((nowK - s.saK) % 12) + 12) % 12;
-    for (let k = 0; k < 12; k++) {
-      const [x, y] = at(k);
-      const inScale = s.scale.inScale[k];
-      ctx.fillStyle = inScale ? 'rgba(250,249,245,0.85)' : 'rgba(250,249,245,0.25)';
-      ctx.beginPath();
-      ctx.arc(x, y, inScale ? 2.6 : 1.5, 0, TAU);
-      ctx.fill();
-    }
-    if (rel >= 0) {
-      const [x, y] = at(rel);
-      ctx.strokeStyle = rgba(C.coral, on ? 0.9 : 0.45);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(x, y);
-      ctx.stroke();
-      ctx.fillStyle = rgba(C.coral, 0.28);
-      ctx.beginPath();
-      ctx.arc(x, y, 9, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = C.coral;
-      ctx.beginPath();
-      ctx.arc(x, y, 4.2, 0, TAU);
-      ctx.fill();
-    }
-    ctx.fillStyle = C.bg;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 15, 0, TAU);
-    ctx.fill();
-    ctx.font = `500 17px ${SERIF}`;
-    ctx.fillStyle = rel >= 0 && nowK !== null ? '#f0a58b' : 'rgba(160,157,150,0.6)';
-    if (rel >= 0 && nowK !== null) drawSwara(ctx, rel, 'hindustani', s.saPc, cx, cy + 1, 'center');
   }
 
   /** A magnifying glass that follows the voice: the same line, three times closer. */
@@ -434,7 +362,7 @@ function tracePath(f, x0, x1, box, lo, hi, n = 160) {
 
 function ornamentCards() {
   const scale = [0, 2, 4, 5, 7, 9, 11];
-  return Object.entries(SHAPES).map(([type, sh]) => {
+  return Object.entries(SHAPES).map(([type, sh], n) => {
     const levels = sh.touch.map((t) => t[1]);
     const lo = Math.min(...levels) - 1.6;
     const hi = Math.max(...levels) + 1.6;
@@ -452,8 +380,10 @@ function ornamentCards() {
     const names = sh.touch.map((t) => swaraHtml(t[1], 'hindustani', 0));
     const say = sh.wave ? `${names[0]} <i>${sh.wave}</i>${names[1] ? ` ${names[1]}` : ''}` : names.join(sh.sign === ' ⌒ ' ? ' <i>⌒</i> ' : ' ');
     const hint = ORNAMENT_INFO[type].hint;
+    const d = tracePath(sh.f, 0, 1, box, lo, hi);
+    const bead = still ? '' : `<circle r="4.2" class="bead"><animateMotion dur="3.4s" begin="${(n * 0.35).toFixed(2)}s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.8;1" path="${d}"/></circle>`;
     return `<article class="orn-card">
-      <svg viewBox="0 0 260 120" aria-hidden="true">${lanes}<path d="${tracePath(sh.f, 0, 1, box, lo, hi)}" class="line"/>${dots}</svg>
+      <svg viewBox="0 0 260 120" aria-hidden="true">${lanes}<path d="${d}" pathLength="1" class="line"/>${dots}${bead}</svg>
       <h3>${ORNAMENT_INFO[type].label} <span class="deva" lang="hi">${sh.deva}</span></h3>
       <p>${hint[0].toUpperCase()}${hint.slice(1)}.</p>
       <div class="say">${say}</div>
@@ -466,21 +396,21 @@ function stepArt(kind) {
   const rnd = (/** @type {number} */ i, /** @type {number} */ k) => 0.5 + 0.5 * Math.sin(i * 12.9898 * k + k * 4.1) * Math.sin(i * 0.37 + k);
   const bars = (y, hMax, k, cls, n = 44) => Array.from({ length: n }, (_, i) => {
     const hh = 2 + hMax * rnd(i, k) * (0.45 + 0.55 * Math.sin((i / n) * Math.PI));
-    return `<rect x="${(8 + i * 4.2).toFixed(1)}" y="${(y - hh / 2).toFixed(1)}" width="2.4" height="${hh.toFixed(1)}" rx="1.2" class="${cls}"/>`;
+    return `<rect x="${(8 + i * 4.2).toFixed(1)}" y="${(y - hh / 2).toFixed(1)}" width="2.4" height="${hh.toFixed(1)}" rx="1.2" class="${cls}" style="--i:${i}"/>`;
   }).join('');
   const lanes = [22, 40, 58, 76].map((y) => `<line x1="6" x2="194" y1="${y}" y2="${y}" class="lane"/>`).join('');
   const tune = stepped([[0, 1], [0.2, 2], [0.36, 3], [0.46, 2], [0.56, 1], [0.66, 2], [0.76, 0]], 0.06);
   const wobble = (/** @type {number} */ x) => tune(x) + 0.16 * Math.sin(x * 70) + 0.07 * Math.sin(x * 190);
   const box = { x: 8, y: 22, w: 184, h: 54 };
   if (kind === 'song') return `<svg viewBox="0 0 200 96">${bars(48, 62, 1.7, 'ink')}</svg>`;
-  if (kind === 'split') return `<svg viewBox="0 0 200 96">${bars(28, 34, 2.9, 'coral')}${bars(70, 30, 1.7, 'soft')}<text x="8" y="12" class="cap coral">VOICE</text><text x="8" y="94" class="cap">BAND</text></svg>`;
+  if (kind === 'split') return `<svg viewBox="0 0 200 96"><g class="up">${bars(28, 34, 2.9, 'coral')}</g><g class="down">${bars(70, 30, 1.7, 'soft')}</g><text x="8" y="12" class="cap coral">VOICE</text><text x="8" y="94" class="cap">BAND</text></svg>`;
   if (kind === 'pitch') {
     let dots = '';
     for (let i = 0; i <= 62; i++) {
       const x = i / 62;
-      dots += `<circle cx="${(box.x + x * box.w).toFixed(1)}" cy="${(box.y + (1 - wobble(x) / 3) * box.h).toFixed(1)}" r="1.5" class="coralf"/>`;
+      dots += `<circle cx="${(box.x + x * box.w).toFixed(1)}" cy="${(box.y + (1 - wobble(x) / 3) * box.h).toFixed(1)}" r="1.5" class="coralf reading" style="--i:${i}"/>`;
     }
-    return `<svg viewBox="0 0 200 96">${lanes}${dots}</svg>`;
+    return `<svg viewBox="0 0 200 96">${lanes}${dots}<line x1="8" x2="8" y1="16" y2="82" class="scan"/></svg>`;
   }
   if (kind === 'sa') {
     const pt = (/** @type {number} */ k, /** @type {number} */ r) => {
@@ -493,13 +423,13 @@ function stepArt(kind) {
       const [x, y] = pt(k, 34);
       return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${major.includes(k) ? 2.6 : 1.4}" class="${k === 0 ? 'coralf' : major.includes(k) ? 'inkf' : 'softf'}"/>`;
     }).join('');
-    return `<svg viewBox="0 0 200 96"><circle cx="100" cy="48" r="34" class="ring"/><polygon points="${poly}" class="poly"/>${ticks}<circle cx="100" cy="14" r="7" class="halo"/><text x="100" y="52" class="mid">Sa</text><text x="150" y="30" class="cap">SCALE</text><text x="150" y="42" class="capv">Bilawal</text><text x="150" y="62" class="cap">TEMPO</text><text x="150" y="74" class="capv">84</text></svg>`;
+    return `<svg viewBox="0 0 200 96"><circle cx="100" cy="48" r="34" class="ring"/><polygon points="${poly}" class="poly"/>${ticks}<circle cx="100" cy="14" r="7" class="halo"/><line x1="100" y1="48" x2="100" y2="17" class="needle"/><circle cx="100" cy="48" r="11" class="hub"/><text x="100" y="52" class="mid">Sa</text><text x="150" y="30" class="cap">SCALE</text><text x="150" y="42" class="capv">Bilawal</text><text x="150" y="62" class="cap">TEMPO</text><text x="150" y="74" class="capv">84</text></svg>`;
   }
   // notes: the line keeps its small movements; the pills say which swara each stretch is
   const pills = [[0, 0.2, 1], [0.2, 0.36, 2], [0.36, 0.46, 3], [0.46, 0.56, 2], [0.56, 0.66, 1], [0.66, 0.76, 2], [0.76, 1, 0]].map(([a, b, lv]) => (
-    `<rect x="${(box.x + a * box.w + 1).toFixed(1)}" y="${(box.y + (1 - lv / 3) * box.h - 6).toFixed(1)}" width="${((b - a) * box.w - 2).toFixed(1)}" height="12" rx="5" class="pill"/>`)).join('');
+    `<rect x="${(box.x + a * box.w + 1).toFixed(1)}" y="${(box.y + (1 - lv / 3) * box.h - 6).toFixed(1)}" width="${((b - a) * box.w - 2).toFixed(1)}" height="12" rx="5" class="pill" style="--at:${a}"/>`)).join('');
   const gentle = (/** @type {number} */ x) => tune(x) + 0.14 * Math.sin(x * 70);
-  return `<svg viewBox="0 0 200 96">${lanes}<rect x="${box.x + 0.36 * box.w}" y="14" width="${0.4 * box.w}" height="70" class="band"/>${pills}<path d="${tracePath(gentle, 0, 1, box, 0, 3)}" class="coralline"/></svg>`;
+  return `<svg viewBox="0 0 200 96">${lanes}<rect x="${box.x + 0.36 * box.w}" y="14" width="${0.4 * box.w}" height="70" class="band"/>${pills}<path d="${tracePath(gentle, 0, 1, box, 0, 3)}" pathLength="1" class="coralline"/></svg>`;
 }
 
 function buildUp() {
@@ -544,7 +474,7 @@ function heroRings() {
   const major = [0, 2, 4, 5, 7, 9, 11];
   const rings = [120, 190, 260, 330, 400].map((r) => `<circle r="${r}"/>`).join('');
   const spokes = Array.from({ length: 12 }, (_, k) => `<line x1="${pt(k, 120).replace(',', '" y1="')}" x2="${pt(k, 400).replace(',', '" y2="')}"/>`).join('');
-  const dots = Array.from({ length: 12 }, (_, k) => `<circle cx="${pt(k, 260).replace(',', '" cy="')}" r="${major.includes(k) ? 5 : 2.5}" class="d"/>`).join('');
+  const dots = Array.from({ length: 12 }, (_, k) => `<circle cx="${pt(k, 260).replace(',', '" cy="')}" r="${major.includes(k) ? 5 : 2.5}" class="d" style="--i:${major.indexOf(k)}"/>`).join('');
   const ticks = Array.from({ length: 96 }, (_, i) => {
     const a = (i / 96) * TAU;
     const r1 = i % 8 === 0 ? 384 : 392;
@@ -569,6 +499,7 @@ export function initHome() {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
   $('instrument').addEventListener('click', () => { location.hash = 'song=demo'; });
+  const motion = initMotion();
   // only animate while the preview is on screen
   let onScreen = true;
   let active = false;
@@ -578,7 +509,7 @@ export function initHome() {
     sync();
   }).observe($('heroCanvas'));
   return {
-    start() { active = true; sync(); },
-    stop() { active = false; sync(); },
+    start() { active = true; sync(); motion.start(); },
+    stop() { active = false; sync(); motion.stop(); },
   };
 }

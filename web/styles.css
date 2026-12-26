@@ -127,8 +127,8 @@ button:disabled { cursor: default; opacity: 0.4; }
 }
 .instrument:hover { transform: translateY(-3px); }
 .inst-head { display: flex; align-items: center; gap: 8px; padding: 2px 2px 12px; }
-.inst-fact, .inst-speed { display: inline-flex; align-items: baseline; gap: 7px; height: 30px; padding: 0 11px; border-radius: var(--r-md); background: var(--surface-dark-elevated); line-height: 30px; }
-.inst-head i { font-style: normal; font-size: 10px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--on-dark-soft); }
+.inst-fact, .inst-speed { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; border-radius: var(--r-md); background: var(--surface-dark-elevated); line-height: 1; white-space: nowrap; }
+.inst-head i { font-style: normal; font-size: 10px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--on-dark-soft); padding-top: 1px; }
 .inst-head b { font-size: 13px; font-weight: 600; }
 .inst-speed { margin-left: auto; align-items: center; }
 .inst-slider { width: 64px; height: 3px; border-radius: 2px; background: rgba(250, 249, 245, 0.16); position: relative; }
@@ -180,11 +180,11 @@ button:disabled { cursor: default; opacity: 0.4; }
 .topbar h1[contenteditable="true"] { outline: 2px solid var(--primary); background: #fff; text-overflow: clip; }
 .facts { display: flex; align-items: center; gap: 8px; flex: none; }
 .fact {
-  display: inline-flex; align-items: baseline; gap: 8px; height: 36px; padding: 0 14px;
-  border-radius: var(--r-md); background: var(--surface-card);
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px;
+  border-radius: var(--r-md); background: var(--surface-card); line-height: 1; white-space: nowrap;
 }
 .fact:hover, .fact.open { background: var(--surface-cream-strong); }
-.fact .k { font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.fact .k { font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding-top: 1px; }
 .fact .v { font-weight: 500; color: var(--ink); font-size: 14px; }
 .select { position: relative; }
 .select select {
@@ -367,7 +367,8 @@ dialog form { margin-top: 24px; text-align: right; }
 @media (max-width: 900px) {
   #player { height: auto; }
   .stage { grid-template-columns: 1fr; }
-  .viz { height: 78vh; min-height: 520px; }
+  .viz { height: auto; min-height: 0; }
+  .canvas-wrap { flex: none; height: 54vh; min-height: 360px; }
   .side { overflow: visible; }
   .topbar { flex-wrap: wrap; height: auto; padding: 12px 16px; }
 }
@@ -528,6 +529,74 @@ dialog form { margin-top: 24px; text-align: right; }
   .bu-say { display: none; }
   .site-foot .wrap > :last-child { margin-left: 0; }
 }
+
+/* ------------------------------------------------------------- movement
+   Added to <html class="motion"> by js/motion.js, and never for a visitor who
+   asks for reduced motion. Looping pieces move only inside a .live section. */
+.tanpura { padding: 34px 0 0; }
+.tanpura canvas { display: block; width: 100%; height: 132px; cursor: pointer; touch-action: pan-y; }
+.tanpura p { display: flex; align-items: baseline; gap: 14px; padding-top: 10px; font-size: 13px; color: var(--muted); }
+.tanpura p b { font: 500 21px/1 var(--serif); color: var(--ink); }
+
+.motion [data-reveal] { opacity: 0; transform: translateY(22px); transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1); transition-delay: calc(var(--i, 0) * 90ms); }
+.motion [data-reveal].seen { opacity: 1; transform: none; }
+
+/* the sargam above the headline, sung upwards */
+.motion .eyebrow .deva span { display: inline-block; }
+.motion .live .eyebrow .deva span { animation: sing 5.6s ease-in-out infinite; animation-delay: calc(var(--i) * 0.34s); }
+@keyframes sing { 0%, 14%, 100% { transform: none; color: var(--primary); } 6% { transform: translateY(-4px); color: var(--ink); } }
+.motion .hero.live .hero-bg .d { animation: twinkle 5.6s ease-in-out infinite; animation-delay: calc(var(--i) * 0.34s); transform-box: fill-box; transform-origin: center; }
+@keyframes twinkle { 0%, 14%, 100% { opacity: 0.4; transform: none; } 6% { opacity: 1; transform: scale(1.9); } }
+
+/* the five steps */
+.motion .steps.live .art rect.ink, .motion .steps.live .art rect.coral, .motion .steps.live .art rect.soft {
+  transform-box: fill-box; transform-origin: center; animation: bars 1.5s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -173ms);
+}
+.motion .steps.live .art rect.soft { animation-duration: 2.1s; animation-delay: calc(var(--i) * -97ms); }
+@keyframes bars { from { transform: scaleY(0.35); } to { transform: scaleY(1); } }
+.motion .steps .art .up, .motion .steps .art .down { transition: transform 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) 0.5s; }
+.motion .steps li:not(.seen) .art .up { transform: translateY(21px); }
+.motion .steps li:not(.seen) .art .down { transform: translateY(-21px); }
+.art .scan { stroke: var(--primary); stroke-width: 1; opacity: 0; }
+.motion .steps.live .art .scan { animation: scan 4.6s linear infinite; }
+@keyframes scan { 0% { transform: none; opacity: 0.7; } 76% { transform: translateX(184px); opacity: 0.7; } 80%, 100% { transform: translateX(184px); opacity: 0; } }
+.motion .steps.live .art .reading { animation: reading 4.6s linear infinite; animation-delay: calc(var(--i) * 56ms); }
+@keyframes reading { 0% { opacity: 0; } 1.5% { opacity: 1; } 80% { opacity: 1; } 90%, 100% { opacity: 0; } }
+.art .needle { stroke: var(--primary); stroke-width: 1.6; stroke-linecap: round; transform-origin: 100px 48px; }
+.art .hub { fill: var(--surface-card); }
+.motion .steps.live .art .needle { animation: seek 6.5s cubic-bezier(0.3, 0, 0.1, 1) infinite; }
+@keyframes seek { 0% { transform: rotate(-200deg); } 12% { transform: rotate(150deg); } 26% { transform: rotate(-60deg); } 38% { transform: rotate(30deg); } 48%, 100% { transform: rotate(0deg); } }
+.motion .steps.live .art .halo { transform-box: fill-box; transform-origin: center; animation: found 6.5s ease-out infinite; }
+@keyframes found { 0%, 46% { transform: scale(0.4); opacity: 0; } 52% { transform: scale(1.5); opacity: 1; } 62%, 100% { transform: none; opacity: 1; } }
+.motion .steps.live .art .coralline { stroke-dasharray: 1 2; animation: draw 6s ease-in-out infinite; }
+@keyframes draw { 0% { stroke-dashoffset: 1.05; opacity: 1; } 55%, 88% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+.motion .steps.live .art .pill { animation: named 6s linear infinite; animation-delay: calc(var(--at) * 3.3s); }
+@keyframes named { 0% { fill: rgba(250, 249, 245, 0.05); } 4%, 9% { fill: rgba(204, 120, 92, 0.6); } 16%, 84% { fill: rgba(250, 249, 245, 0.14); } 100% { fill: rgba(250, 249, 245, 0.05); } }
+
+/* ornaments: the line is drawn once, then a bead keeps tracing it */
+.motion .orn-card .line { stroke-dasharray: 1 2; stroke-dashoffset: 1.05; transition: stroke-dashoffset 1.7s ease-in-out; transition-delay: calc(var(--i, 0) * 90ms + 0.3s); }
+.motion .orn-card.seen .line { stroke-dashoffset: 0; }
+.orn-card .bead { fill: var(--primary); stroke: rgba(204, 120, 92, 0.35); stroke-width: 7; paint-order: stroke; }
+.motion .orn-card .dot { opacity: 0; transition: opacity 0.5s ease 1.7s; }
+.motion .orn-card.seen .dot { opacity: 1; }
+
+/* practice: the row being sung, and the rung of the ladder being climbed */
+.bu-row { border-radius: 10px; transition: background 0.3s ease; }
+.motion .bu-row .done { opacity: 0.35; transition: opacity 0.3s ease; }
+.motion .bu-row.on { background: rgba(204, 120, 92, 0.1); }
+.motion .bu-row.on .done { opacity: 1; }
+.motion .bu-row.on .bu-n { color: var(--primary); }
+.ladder i { transition: opacity 0.3s ease, transform 0.3s ease; transform-origin: bottom; }
+.motion .ladder span:not(.on):not(.past) i { opacity: 0.22; }
+.motion .ladder span.on i { opacity: 1; transform: scaleY(1.06); }
+.motion .ladder span.on { color: var(--primary); }
+
+/* notation: the scale walking up the keys */
+.nt-key, .nt-cell { transition: background 0.25s ease, color 0.25s ease, transform 0.25s ease; }
+.nt-key.lit { background: var(--primary); border-color: var(--primary); transform: translateY(3px); }
+.nt-key.lit::after { background: var(--on-primary, #fff); }
+.nt-cell.lit { color: var(--primary); }
+
 @media (prefers-reduced-motion: reduce) {
   .hero-bg .spin, .instrument .live .dot { animation: none; }
   .instrument { transition: none; }

@@ -124,7 +124,12 @@ export class View {
     this.gLo = 48;
     this.gHi = 72;
     this.follow = true;
-    this.autoPitch = true;     // slide the lanes up and down to keep the melody in view
+    this.autoPitch = true;     // move the lanes when the melody is about to leave them
+    this._aim = /** @type {number|null} */ (null);   // where the bottom of the window is heading
+    this._fitH = 0;
+    this._last = 0;
+    this._since = 0;           // seconds since the window last chose somewhere new to go
+    this._typical = /** @type {{id:string,v:number}|null} */ (null);
     this.snap = true;
     this.guideStyle = 0;
     this.showGuide = false;
@@ -154,72 +159,126 @@ export class View {
     this.fitPitch();
   }
 
+  /** Lowest and highest pitch the window may show. */
+  _pitchLimits() {
+    const s = /** @type {import('./model.js').Song} */ (this.song);
+    return [Math.floor(s.gLo) - 2.5, Math.ceil(s.gHi) + 2.5];
+  }
+
   /**
-   * Choose how many swaras fit on screen. The whole range of a song is often
-   * two octaves, which squeezes the lanes; instead each lane gets a readable
-   * height and the view slides up and down with the melody (see _followPitch).
+   * Choose how many swaras fit on screen. A song that all but fits is shown
+   * whole and the lanes never move. A wider one gets lanes of a readable
+   * height, and the window moves with the melody (see _followPitch).
    */
   fitPitch() {
     const s = this.song;
     if (!s) return;
-    const lo = Math.floor(s.gLo) - 2.5;
-    const hi = Math.ceil(s.gHi) + 2.5;
-    const span = Math.max(14, Math.min(hi - lo, (this.hgt ? this.plotH : 440) / ROW_MIN));
-    const mid = span >= hi - lo ? (lo + hi) / 2 : this._visibleMid() ?? (lo + hi) / 2;
+    const [lo, hi] = this._pitchLimits();
+    const plotH = this.hgt ? this.plotH : 440;
+    const rows = plotH / ROW_MIN;
+    // wide enough to hold a typical six seconds of this song without moving,
+    // as long as that leaves the lanes readable
+    let span = Math.max(12, rows, Math.min(this._typicalRange() + 5, plotH / 16));
+    if (hi - lo <= rows * 1.25 || span > (hi - lo) * 0.9) span = hi - lo;
+    const r = span >= hi - lo ? null : this._range(this.t0, this.t1);
+    const mid = r ? (r[0] + r[1]) / 2 : (lo + hi) / 2;
     this.gLo = mid - span / 2;
     this.gHi = mid + span / 2;
     this.autoPitch = true;
+    this._fitH = this.hgt ? this.plotH : 0;
     this._clampPitch();
+    this._aim = this.gLo;
   }
 
   _clampPitch() {
     const s = this.song;
     if (!s) return;
-    const lo = Math.floor(s.gLo) - 2.5;
-    const hi = Math.ceil(s.gHi) + 2.5;
+    const [lo, hi] = this._pitchLimits();
     const span = this.gHi - this.gLo;
-    if (span >= hi - lo) return;
-    const at = Math.max(lo, Math.min(hi - span, this.gLo));
+    const at = span >= hi - lo ? (lo + hi - span) / 2 : Math.max(lo, Math.min(hi - span, this.gLo));
     this.gLo = at;
     this.gHi = at + span;
   }
 
-  /** Middle of what is sung in the visible stretch of time, or null if nothing is. */
-  _visibleMid() {
+  /** How many semitones six seconds of this song usually cover (nine times in ten). */
+  _typicalRange() {
+    const s = this.song;
+    if (!s) return 12;
+    if (this._typical && this._typical.id === s.id) return this._typical.v;
+    const heights = [];
+    for (let t = 0; t < s.duration; t += 1) {
+      const r = this._range(t, t + 6);
+      if (r) heights.push(r[1] - r[0]);
+    }
+    heights.sort((a, b) => a - b);
+    const v = heights.length ? heights[Math.floor(heights.length * 0.9)] : 12;
+    this._typical = { id: s.id, v };
+    return v;
+  }
+
+  /** Lowest and highest pitch sung between two times, or null if nothing is. */
+  _range(a, b) {
     const s = this.song;
     if (!s) return null;
     const line = s.line;
-    const i0 = Math.max(0, Math.floor(this.t0 / s.hop));
-    const i1 = Math.min(line.length, Math.ceil(this.t1 / s.hop));
+    const i0 = Math.max(0, Math.floor(a / s.hop));
+    const i1 = Math.min(line.length, Math.ceil(b / s.hop));
     let lo = Infinity;
     let hi = -Infinity;
-    for (let i = i0; i < i1; i += 4) {
+    for (let i = i0; i < i1; i += 2) {
       const m = line[i];
       if (m > 0) {
         if (m < lo) lo = m;
         if (m > hi) hi = m;
       }
     }
-    if (hi < 0) return null;
-    return (lo + hi) / 2 - s.tuning;
+    return hi < 0 ? null : [lo - s.tuning, hi - s.tuning];
   }
 
-  /** Ease the lanes towards the melody on screen. Stops once the listener moves them. */
-  _followPitch(pos) {
+  /**
+   * Keep the melody inside the window. The lanes stay where they are until the
+   * voice is about to leave them; then they glide once, far enough to hold the
+   * next few seconds as well. Stops once the listener moves them by hand.
+   */
+  _followPitch(pos, playing, dt) {
     const s = this.song;
     if (!s || !this.autoPitch || this.drag) return;
+    if (this.hgt && Math.abs(this.plotH - this._fitH) > 24) this.fitPitch();   // the window was resized
     const span = this.gHi - this.gLo;
-    let mid = this._visibleMid();
-    if (mid === null) return;
-    // if even the visible stretch is taller than the window, stay with the voice
-    const g = s.gridAt(pos);
-    if (g > 0) mid = Math.max(g - span / 2 + 3, Math.min(g + span / 2 - 3, mid));
-    const want = mid - span / 2;
-    const diff = want - this.gLo;
-    if (Math.abs(diff) < 0.75) return;                 // do not chase small changes
-    this.gLo += diff * 0.06;
+    const [lo, hi] = this._pitchLimits();
+    if (span >= hi - lo) return;                       // everything is on screen already
+    const room = Math.min(2, span * 0.12);             // kept clear above and below the melody
+    const ahead = playing && this.follow;
+    const from = ahead ? pos - 0.6 : this.t0;
+    let aim = this._aim ?? this.gLo;
+    const leaves = (/** @type {number[]|null} */ r, /** @type {number} */ m) => !!r && (r[0] < aim + m || r[1] > aim + span - m);
+    this._since += dt;
+    // move when the voice is about to leave the window; otherwise at most every two
+    // seconds, so a rising phrase is met with one glide and not a string of small ones
+    const need = this._range(from, ahead ? pos + 2.5 : this.t1);
+    const voice = ahead ? this._range(pos - 0.1, pos + 0.5) : null;
+    const urgent = ahead ? leaves(voice, 0.75) : leaves(need, room);
+    if (need && (urgent || (this._since > 2 && leaves(need, room)))) {
+      // the smallest move that holds as much of what is coming as will fit
+      let r = null;
+      for (const secs of ahead ? [9, 6, 4, 2.5] : [0]) {
+        const far = ahead ? this._range(from, pos + secs) : need;
+        if (far && far[1] - far[0] <= span - 2 * room - 1) { r = far; break; }
+      }
+      if (r) aim = Math.max(r[1] + room + 0.5 - span, Math.min(r[0] - room - 0.5, aim));
+      else {
+        // taller than the window: stay with the voice itself
+        const v = voice || need;
+        const mid = (v[0] + v[1]) / 2;
+        aim = Math.max(mid + room + 1 - span, Math.min(mid - room - 1, aim));
+      }
+      this._since = 0;
+    }
+    this._aim = Math.max(lo, Math.min(hi - span, aim));
+    const d = this._aim - this.gLo;
+    if (Math.abs(d) < 0.004) return;
+    this.gLo += d * (1 - Math.exp(-Math.min(0.1, dt) / 0.3));
     this.gHi = this.gLo + span;
-    this._clampPitch();
   }
 
   // ------------------------------------------------------------- geometry
@@ -312,6 +371,7 @@ export class View {
         this.gLo = d.lo + shift;
         this.gHi = d.hi + shift;
         this.autoPitch = false;            // the listener has chosen where to look
+        this._aim = null;
       } else if (d.kind === 'edge') {
         const loop = this.engine.loop;
         if (!loop) return;
@@ -418,7 +478,9 @@ export class View {
       }
       this.clampT0();
     }
-    this._followPitch(pos);
+    const stamp = performance.now();
+    this._followPitch(pos, playing, this._last ? (stamp - this._last) / 1000 : 0);
+    this._last = stamp;
 
     const X = this.X;
     const Y = this.Y;
@@ -638,7 +700,6 @@ export class View {
         ctx.strokeStyle = C.ink;
         ctx.lineWidth = 1.5;
         ctx.stroke();
-        if (nowK !== null) this._drawFlag(ctx, s, nowK, now.on, px, y, top, bottom);
       }
     }
 
@@ -703,8 +764,11 @@ export class View {
       drawSwara(ctx, k - s.saK, s.notation, s.saPc, GUTTER - 12, y, 'right');
     }
 
-    // "now" read-out: the swara being sung, large, between the one before and the one after
-    this._drawNow(ctx, s, now, w);
+    // the swara wheel: which swara is being sung, and how the voice moves between them
+    const plotW = w - GUTTER;
+    const r = Math.max(30, Math.min(64, (bottom - top) * 0.17, (plotW * 0.35 - 24) / 2 - wheelPad(40)));
+    const pad = wheelPad(r);
+    drawWheel(ctx, s, ghost ? -1 : pos, GUTTER + 12 + pad + r, top + 30 + pad + r, r);
   }
 
   /**
@@ -840,80 +904,163 @@ export class View {
       if (touch) rightTouch = x + w; else right = x + w;
     }
   }
+}
 
-  /** The swara's name, riding on the playhead. */
-  _drawFlag(ctx, s, k, on, px, y, top, bottom) {
-    ctx.font = `700 17px ${FONT}`;
-    const tw = drawSwara(ctx, k - s.saK, s.notation, s.saPc, -999, -999, 'left');
-    const bw = tw + 22;
-    const bh = 32;
-    const bx = Math.max(GUTTER + 4, px - bw - 10);
-    const by = y - bh - 12 < top + 4 ? Math.min(bottom - bh - 4, y + 14) : y - bh - 12;
-    ctx.fillStyle = on ? C.coral : '#8a5a48';
-    roundRect(ctx, bx, by, bw, bh, 10);
-    ctx.fill();
-    ctx.fillStyle = on ? '#1c1310' : 'rgba(250,249,245,0.85)';
-    drawSwara(ctx, k - s.saK, s.notation, s.saPc, bx + bw / 2, by + bh / 2, 'center');
+/** Room the wheel needs around its rim for the swara names. */
+export const wheelPad = (/** @type {number} */ r) => Math.round(r * 0.2 + 30);
+
+/**
+ * The swara wheel. Twelve places on a circle with Sa at the top; the swaras of
+ * the scale are joined into a shape and named at its corners. A needle follows
+ * the exact pitch, so an ornament is seen swinging between corners, and the
+ * corner of the swara being sung lights up. The next swara is ringed.
+ * Pass a negative `pos` to draw it at rest.
+ * @param {CanvasRenderingContext2D} ctx @param {import('./model.js').Song} s
+ */
+export function drawWheel(ctx, s, pos, cx, cy, r) {
+  const TAU = Math.PI * 2;
+  const now = pos < 0 ? null : s.swaraAt(pos);
+  const idle = !now || now.silent;
+  const g = pos < 0 ? 0 : s.gridAt(pos);
+  const pad = wheelPad(r);
+  const ang = (/** @type {number} */ semi) => -Math.PI / 2 + (semi / 12) * TAU;
+  const pt = (/** @type {number} */ semi, /** @type {number} */ rr) => [cx + Math.cos(ang(semi)) * rr, cy + Math.sin(ang(semi)) * rr];
+  const mod = (/** @type {number} */ k) => ((k % 12) + 12) % 12;
+  const inScale = s.scale.inScale;
+  const lit = idle || !now ? -1 : mod(now.k - s.saK);
+  const next = now ? s.marks[now.i + 1] : s.marks[0];
+  const soon = next && pos >= 0 && next[0] - pos < 1.5 ? mod(next[2] - s.saK) : -1;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(24,23,21,0.9)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + pad, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(250,249,245,0.09)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(250,249,245,0.14)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.stroke();
+
+  // the scale as a shape
+  ctx.beginPath();
+  let started = false;
+  for (let k = 0; k < 12; k++) {
+    if (!inScale[k]) continue;
+    const [x, y] = pt(k, r);
+    if (started) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    started = true;
+  }
+  ctx.closePath();
+  ctx.fillStyle = rgba(C.coral, 0.1);
+  ctx.fill();
+  ctx.strokeStyle = rgba(C.coral, 0.6);
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  // where the voice has just been, along the rim
+  if (g > 0) {
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(2.5, r * 0.07);
+    let before = g;
+    for (let j = 1; j <= 30; j++) {
+      const gj = s.gridAt(pos - j * 0.014);
+      if (gj <= 0 || Math.abs(gj - before) > 3) break;
+      const [x0, y0] = pt(before - s.saK, r);
+      const [x1, y1] = pt(gj - s.saK, r);
+      ctx.strokeStyle = rgba(C.coral, 0.75 * (1 - j / 31));
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      before = gj;
+    }
+    ctx.lineCap = 'butt';
   }
 
-  _drawNow(ctx, s, now, w) {
-    // top left: beside the playhead, over what has already been sung
-    const bw = Math.min(236, Math.max(184, w * 0.24));
-    const bh = 98;
-    const bx = GUTTER + 12;
-    const by = RULER + 30;                  // below the row of ornament tags
-    ctx.fillStyle = 'rgba(31,30,27,0.94)';
-    roundRect(ctx, bx, by, bw, bh, 14);
+  // the corners
+  for (let k = 0; k < 12; k++) {
+    const [x, y] = pt(k, r);
+    ctx.fillStyle = inScale[k] ? 'rgba(250,249,245,0.9)' : 'rgba(250,249,245,0.28)';
+    ctx.beginPath();
+    ctx.arc(x, y, inScale[k] ? Math.max(2.4, r * 0.055) : 1.5, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(250,249,245,0.09)';
-    ctx.lineWidth = 1;
+  }
+  if (soon >= 0 && soon !== lit) {
+    const [x, y] = pt(soon, r);
+    ctx.strokeStyle = 'rgba(250,249,245,0.7)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(6, r * 0.13), 0, TAU);
     ctx.stroke();
-    const cx = bx + bw / 2;
-    const cy = by + 46;
-    const marks = s.marks;
-    const idle = !now || now.silent;
-    const i = now ? now.i : -1;
-    // the one before and the one after, small, either side
-    ctx.font = `500 21px ${SERIF}`;
-    ctx.fillStyle = 'rgba(250,249,245,0.42)';
-    const prev = idle ? null : marks[i - 1];
-    const next = marks[i + 1];
-    const t = now ? marks[i][1] : 0;
-    if (prev && marks[i][0] - prev[1] < 1.5) {
-      drawSwara(ctx, prev[2] - s.saK, s.notation, s.saPc, bx + 34, cy + 3, 'center');
-    }
-    if (next && (idle || next[0] - t < 1.5)) {
-      ctx.fillStyle = idle ? 'rgba(250,249,245,0.6)' : 'rgba(250,249,245,0.42)';
-      drawSwara(ctx, next[2] - s.saK, s.notation, s.saPc, bx + bw - 34, cy + 3, 'center');
-    }
-    ctx.fillStyle = 'rgba(250,249,245,0.22)';
-    ctx.font = `400 13px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('›', bx + 62, cy + 3);
-    ctx.fillText('›', bx + bw - 62, cy + 3);
-    // the swara itself
-    ctx.font = `500 58px ${SERIF}`;
-    if (idle) {
-      ctx.fillStyle = 'rgba(160,157,150,0.45)';
-      ctx.fillText('–', cx, cy - 2);
-    } else {
-      ctx.fillStyle = now.on ? '#f0a58b' : 'rgba(250,249,245,0.72)';
-      drawSwara(ctx, now.k - s.saK, s.notation, s.saPc, cx, cy, 'center');
-    }
-    // how far through it we are
-    const mx = bx + 18;
-    const mw = bw - 36;
-    const my = by + bh - 13;
-    ctx.fillStyle = 'rgba(250,249,245,0.1)';
-    roundRect(ctx, mx, my, mw, 3, 1.5);
-    ctx.fill();
-    if (!idle && now.on) {
-      ctx.fillStyle = C.coral;
-      roundRect(ctx, mx, my, Math.max(3, mw * now.frac), 3, 1.5);
-      ctx.fill();
-    }
   }
+  if (lit >= 0 && now) {
+    const [x, y] = pt(lit, r);
+    ctx.fillStyle = rgba(C.coral, now.on ? 0.3 : 0.16);
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(9, r * 0.2), 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = now.on ? C.coral : rgba(C.coral, 0.6);
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(4.2, r * 0.095), 0, TAU);
+    ctx.fill();
+  }
+
+  // the needle: the exact pitch, wherever it is between two swaras
+  const hub = r * 0.45;
+  if (g > 0) {
+    const [x, y] = pt(g - s.saK, r);
+    const [hx, hy] = pt(g - s.saK, hub);
+    ctx.strokeStyle = rgba(C.coral, 0.85);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    ctx.fillStyle = C.ink;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(2.6, r * 0.055), 0, TAU);
+    ctx.fill();
+  }
+
+  // names at the corners: the scale's own, and any other swara while it is sung
+  const size = Math.max(9.5, Math.min(13, r * 0.21));
+  for (let k = 0; k < 12; k++) {
+    if (!inScale[k] && k !== lit) continue;
+    const c = Math.cos(ang(k));
+    const [x, y] = pt(k, r + 7 + size * 0.62);
+    ctx.font = `${k === lit ? 700 : 500} ${size}px ${FONT}`;
+    ctx.fillStyle = k === lit ? '#f3b9a2' : k === soon ? 'rgba(250,249,245,0.95)' : 'rgba(250,249,245,0.62)';
+    drawSwara(ctx, k, s.notation, s.saPc, x, y, c > 0.35 ? 'left' : c < -0.35 ? 'right' : 'center');
+  }
+
+  // the middle: the swara itself, and how far through it the voice is
+  ctx.fillStyle = C.bg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, hub, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(250,249,245,0.1)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, hub, 0, TAU);
+  ctx.stroke();
+  if (!idle && now) {
+    if (now.on) {
+      ctx.strokeStyle = C.coral;
+      ctx.beginPath();
+      ctx.arc(cx, cy, hub, -Math.PI / 2, -Math.PI / 2 + TAU * Math.max(0.02, now.frac));
+      ctx.stroke();
+    }
+    ctx.font = `500 ${Math.round(hub * 1.02)}px ${SERIF}`;
+    ctx.fillStyle = now.on ? '#f0a58b' : 'rgba(250,249,245,0.7)';
+    drawSwara(ctx, now.k - s.saK, s.notation, s.saPc, cx, cy + 1, 'center');
+  } else {
+    ctx.fillStyle = 'rgba(160,157,150,0.5)';
+    ctx.fillRect(cx - hub * 0.28, cy - 0.75, hub * 0.56, 1.5);
+  }
+  ctx.restore();
 }
 
 function roundRect(ctx, x, y, w, h, r) {
