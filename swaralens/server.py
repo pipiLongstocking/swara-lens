@@ -91,9 +91,27 @@ class Jobs:
         with self.lock:
             return [dict(s) for s in self.state.values() if s["status"] != "done"]
 
-    def forget(self, sid: str) -> None:
+    def remove(self, sid: str) -> str:
+        """Take a job off the list. Returns 'removed', 'running' or 'gone'.
+
+        A song still waiting leaves the queue and its upload is deleted; a
+        failed one is forgotten. One that is being analysed is left alone.
+        """
         with self.lock:
-            self.state.pop(sid, None)
+            st = self.state.get(sid)
+            if st is None:
+                return "gone"
+            if st["status"] == "running":
+                return "running"
+            waiting = [job for job in self.queue if job[0] == sid]
+            self.queue = [job for job in self.queue if job[0] != sid]
+            del self.state[sid]
+        for _, src, _ in waiting:
+            try:
+                src.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return "removed"
 
 
 def _slug(name: str) -> str:
@@ -207,8 +225,10 @@ def create_app(library: Path) -> Flask:
         return jsonify({"id": sid})
 
     @app.delete("/api/jobs/<sid>")
-    def dismiss_job(sid: str):
-        jobs.forget(sid)
+    def remove_job(sid: str):
+        """Take a waiting song out of the queue, or clear a failed one."""
+        if jobs.remove(sid) == "running":
+            return jsonify({"error": "This song is already being analysed."}), 409
         return jsonify({"ok": True})
 
     @app.get("/media/<sid>/<name>")

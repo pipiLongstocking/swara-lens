@@ -39,6 +39,9 @@ To add a song, drop an mp3 (or wav, flac, m4a) on the page. Analysing a five-min
 70 seconds on an M2 Mac with 8 GB of memory; the first song also downloads the voice-separation model (a few
 hundred MB, once). After that the song opens instantly whenever you come back.
 
+Songs are analysed one at a time. If you add several, the ones still waiting show a **Remove**
+button, which takes a song out of the queue before its turn comes.
+
 Press `Ctrl+C` in the terminal to stop the app.
 
 ## How to learn an ornament with it

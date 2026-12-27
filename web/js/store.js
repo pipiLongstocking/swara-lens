@@ -58,7 +58,8 @@ export const api = {
       xhr.send(form);
     });
   },
-  dismissJob: (id) => json(`api/jobs/${id}`, { method: 'DELETE' }),
+  /** Take a waiting song out of the queue, or clear a failed one. */
+  removeJob: (id) => json(`api/jobs/${id}`, { method: 'DELETE' }),
   remove: (id) => json(`api/songs/${id}`, { method: 'DELETE' }),
   analysis: (id) => json(`media/${id}/analysis.json`),
   user: (id) => json(`media/${id}/user.json`).catch(() => ({})),

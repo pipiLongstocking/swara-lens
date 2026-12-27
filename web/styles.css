@@ -164,14 +164,16 @@ button:disabled { cursor: default; opacity: 0.4; }
 
 .jobs { display: grid; gap: 12px; margin-bottom: 16px; }
 .job { padding: 20px 24px; border-radius: var(--r-lg); background: var(--surface-dark); color: var(--on-dark); }
-.job .top { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
-.job h3 { font: 500 22px/1.2 var(--serif); overflow-wrap: anywhere; }
+.job .top { display: flex; gap: 16px; align-items: baseline; }
+.job h3 { font: 500 22px/1.2 var(--serif); overflow-wrap: anywhere; margin-right: auto; }
 .job .stage-name { color: var(--on-dark-soft); font-size: 13px; white-space: nowrap; }
 .bar { height: 4px; border-radius: 2px; background: rgba(250, 249, 245, 0.12); margin-top: 14px; overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; background: var(--primary); border-radius: 2px; transition: width 0.4s ease; }
 .job.error { background: #3a1f1c; }
 .job.error .stage-name { color: #f0b5ac; white-space: normal; }
 .job .dismiss { color: var(--on-dark-soft); font-size: 13px; margin-top: 10px; text-decoration: underline; }
+.job .unqueue { flex: none; align-self: center; padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(250, 249, 245, 0.22); color: var(--on-dark); font-size: 12px; font-weight: 500; }
+.job .unqueue:hover, .job .unqueue:focus-visible { background: var(--error); border-color: var(--error); color: #fff; }
 
 /* -------------------------------------------------------------- player */
 #player { height: 100vh; display: flex; flex-direction: column; min-height: 620px; }

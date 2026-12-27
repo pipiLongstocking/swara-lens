@@ -142,7 +142,7 @@ function renderSongs(songs) {
 /** @param {any[]} jobs */
 function renderJobs(jobs) {
   const box = $('jobs');
-  const ids = jobs.map((j) => `${j.id}:${j.status === 'error'}`).join('|');
+  const ids = jobs.map((j) => `${j.id}:${j.status}`).join('|');
   if (box.dataset.ids !== ids) {
     box.dataset.ids = ids;
     box.innerHTML = '';
@@ -150,10 +150,24 @@ function renderJobs(jobs) {
       const d = document.createElement('div');
       d.className = `job${j.status === 'error' ? ' error' : ''}`;
       d.dataset.id = j.id;
-      d.innerHTML = `<div class="top"><h3>${esc(j.title)}</h3><span class="stage-name"></span></div>`
+      d.innerHTML = `<div class="top"><h3>${esc(j.title)}</h3><span class="stage-name"></span>`
+        + (j.status === 'queued' ? '<button class="unqueue">Remove</button>' : '') + '</div>'
         + (j.status === 'error' ? '<button class="dismiss">Dismiss</button>' : '<div class="bar"><i></i></div>');
       d.querySelector('.dismiss')?.addEventListener('click', async () => {
-        await api.dismissJob(j.id).catch(() => {});
+        await api.removeJob(j.id).catch(() => {});
+        refreshLibrary();
+      });
+      const unqueue = d.querySelector('.unqueue');
+      unqueue?.setAttribute('aria-label', `Remove ${j.title} from the queue`);
+      unqueue?.addEventListener('click', async () => {
+        try {
+          await api.removeJob(j.id);
+          knownJobs.delete(j.id);
+          toast('Removed from the queue');
+        } catch (err) {
+          // its turn came between the last look and the click
+          toast(String(/** @type {Error} */ (err).message), true);
+        }
         refreshLibrary();
       });
       box.appendChild(d);
@@ -168,7 +182,7 @@ function renderJobs(jobs) {
     } else {
       label.textContent = j.status === 'queued' ? 'Waiting its turn' : `${j.stage} · ${Math.round(j.progress * 100)}%`;
       const bar = /** @type {HTMLElement} */ (d.querySelector('.bar i'));
-      bar.style.width = `${Math.max(2, j.progress * 100)}%`;
+      bar.style.width = j.status === 'queued' ? '0' : `${Math.max(2, j.progress * 100)}%`;
     }
   }
 }
