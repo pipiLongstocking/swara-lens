@@ -21,6 +21,12 @@ proper live overlay that stays locked to the song's line and shows where the two
 Play the guide with the swaras actually sung ("Sa", "Re", "Ga" …) instead of a monotonic beep.
 One idea: sample my own voice singing each swara and play those back at the right pitch and length.
 
+## An MCP server for direct audio interaction
+
+An MCP (Model Context Protocol) server, so an AI assistant can work with the audio directly rather
+than through the page. For example: add a song to the queue, read back its Sa, scale and swaras,
+find a passage's ornaments, and play or loop a passage at a chosen speed.
+
 ## Done
 
 - **The swara wheel** (asked for as "a better way to show swaras: the polygon"): the player now
