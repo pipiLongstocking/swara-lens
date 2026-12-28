@@ -92,7 +92,16 @@ def test_only_requests_from_this_computer_to_the_apps_names_are_answered(tmp_pat
                           environ_base={"REMOTE_ADDR": remote}).status_code
 
     for host in ("localhost:8642", "127.0.0.1:8642", "swaralens.xyz", "[::1]:80", "swaralens.localhost"):
-        assert status(host) == 200, host
+        assert status(host) in (200, 302), host
     assert status("localhost", remote="::1") == 200
     assert status("swaralens.xyz", remote="192.168.1.20") == 403, "another machine on the network"
     assert status("evil.example") == 403, "a page that points its own name at this computer"
+
+
+def test_the_local_name_forwards_to_localhost_where_audio_is_allowed(tmp_path):
+    client = server.create_app(tmp_path / "library").test_client()
+    r = client.get("/media/demo/meta.json?x=1", headers={"Host": "swaralens.xyz"})
+    assert r.status_code == 302 and r.headers["Location"] == "http://localhost/media/demo/meta.json?x=1"
+    r = client.get("/", headers={"Host": "www.swaralens.xyz:8642"})
+    assert r.headers["Location"] == "http://localhost:8642/"
+    assert client.get("/", headers={"Host": "localhost"}).status_code == 200

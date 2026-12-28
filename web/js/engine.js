@@ -81,6 +81,11 @@ export class Engine extends EventTarget {
   async init() {
     if (this.ctx) return;
     const ctx = new AudioContext({ latencyHint: 'interactive' });
+    if (!ctx.audioWorklet) {
+      // browsers offer audio worklets only on a secure page: https, or localhost
+      ctx.close();
+      throw new Error(`the browser plays audio here only from a secure address. Open http://localhost${location.port ? `:${location.port}` : ''} instead`);
+    }
     this.ctx = ctx;
     await ctx.audioWorklet.addModule('js/worklets.js');
     const opts = (/** @type {number} */ ch) => ({ numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [ch] });

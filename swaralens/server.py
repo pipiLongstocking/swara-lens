@@ -16,7 +16,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, redirect, request, send_from_directory
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -26,6 +26,10 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MEDIA_FILES = {"analysis.json", "vocals.flac", "backing.flac", "meta.json", "user.json"}
 # the names the app answers to: this computer, and the local name it can be given
 HOST_NAMES = {"localhost", "127.0.0.1", "[::1]", "swaralens.xyz", "www.swaralens.xyz"}
+# names that only lead to the app. Browsers allow audio worklets and the microphone
+# only on a secure page, and plain http counts as secure only for localhost, so
+# these names forward to it.
+SHORTCUTS = {"swaralens.xyz", "www.swaralens.xyz"}
 LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 
 
@@ -195,6 +199,10 @@ def create_app(library: Path) -> Flask:
     def only_this_computer():
         if not _local_request(request.remote_addr, request.host):
             return "Swara Lens answers only this computer.", 403
+        name, _, port = request.host.lower().partition(":")
+        if name in SHORTCUTS:
+            target = "http://localhost" + (f":{port}" if port and port != "80" else "")
+            return redirect(target + request.full_path.rstrip("?"), 302)
 
     @app.after_request
     def headers(resp):
