@@ -82,3 +82,17 @@ def test_the_api_removes_a_waiting_song_and_refuses_a_running_one(tmp_path, monk
     release.set()
     assert _wait(lambda: not client.get("/api/songs").get_json()["jobs"])
     assert seen == [first]
+
+
+def test_only_requests_from_this_computer_to_the_apps_names_are_answered(tmp_path):
+    client = server.create_app(tmp_path / "library").test_client()
+
+    def status(host, remote="127.0.0.1"):
+        return client.get("/api/songs", headers={"Host": host},
+                          environ_base={"REMOTE_ADDR": remote}).status_code
+
+    for host in ("localhost:8642", "127.0.0.1:8642", "swaralens.xyz", "[::1]:80", "swaralens.localhost"):
+        assert status(host) == 200, host
+    assert status("localhost", remote="::1") == 200
+    assert status("swaralens.xyz", remote="192.168.1.20") == 403, "another machine on the network"
+    assert status("evil.example") == 403, "a page that points its own name at this computer"

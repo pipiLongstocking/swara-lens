@@ -44,6 +44,18 @@ button, which takes a song out of the queue before its turn comes.
 
 Press `Ctrl+C` in the terminal to stop the app.
 
+### Keep it running, at http://swaralens.xyz
+
+```bash
+./always-on.sh
+```
+
+starts the app in the background now and at every login, on port 80 so the address needs no port
+number (`http://localhost` works straight away). It prints one line to add to `/etc/hosts`, which
+needs your password once, so that `http://swaralens.xyz` opens it on this Mac. The app still
+answers only this computer. `./always-on.sh remove` undoes it; the log is in
+`~/Library/Logs/swara-lens.log`.
+
 ## How to learn an ornament with it
 
 1. Open the song and press **Hardest first** in the ornament list, or just play and stop where

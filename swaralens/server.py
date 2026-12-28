@@ -24,6 +24,23 @@ DEMO = ROOT / "demo"
 AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".aiff", ".aif", ".mp4"}
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MEDIA_FILES = {"analysis.json", "vocals.flac", "backing.flac", "meta.json", "user.json"}
+# the names the app answers to: this computer, and the local name it can be given
+HOST_NAMES = {"localhost", "127.0.0.1", "[::1]", "swaralens.xyz", "www.swaralens.xyz"}
+LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+
+def _local_request(remote: str | None, host: str) -> bool:
+    """True for a request from this computer, addressed to one of the app's names.
+
+    The address check keeps other machines out when the app listens on every
+    interface (needed for port 80 on macOS). The name check stops a web page from
+    another site reaching the app by pointing its own name at 127.0.0.1.
+    """
+    if remote not in LOOPBACK and not (remote or "").startswith("127."):
+        return False
+    name = host.lower()
+    name = name.rsplit(":", 1)[0] if not name.endswith("]") else name
+    return name in HOST_NAMES or name.endswith(".localhost")
 
 
 class Jobs:
@@ -174,6 +191,11 @@ def create_app(library: Path) -> Flask:
                 pass
         return meta
 
+    @app.before_request
+    def only_this_computer():
+        if not _local_request(request.remote_addr, request.host):
+            return "Swara Lens answers only this computer.", 403
+
     @app.after_request
     def headers(resp):
         # the player is edited in place; never serve a stale script
@@ -270,16 +292,24 @@ def serve(port: int = 8642, open_browser: bool = True, library: Path | None = No
 
     app = create_app(library or ROOT / "library")
     server = None
-    for candidate in range(port, port + 20):
-        try:
-            server = make_server("127.0.0.1", candidate, app, threaded=True)
-            port = candidate
+    # a port below 1024 (80, so the address needs no port) is asked for exactly
+    candidates = [port] if port < 1024 else range(port, port + 20)
+    for candidate in candidates:
+        # macOS lets a normal user take a port below 1024 only on every interface;
+        # requests from other machines are then refused by only_this_computer
+        for host in ("127.0.0.1", "0.0.0.0") if candidate < 1024 else ("127.0.0.1",):
+            try:
+                server = make_server(host, candidate, app, threaded=True)
+                port = candidate
+                break
+            except (OSError, SystemExit, socket.error):
+                continue
+        if server is not None:
             break
-        except (OSError, SystemExit, socket.error):
-            continue
     if server is None:
-        raise SystemExit(f"No free port between {port} and {port + 19}.")
-    url = f"http://localhost:{port}"
+        raise SystemExit(f"Port {port} is taken or not allowed." if port < 1024
+                         else f"No free port between {port} and {port + 19}.")
+    url = "http://localhost" + ("" if port == 80 else f":{port}")
     print(f"\n  Swara Lens is running at {url}\n  Press Ctrl+C to stop.\n", flush=True)
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
