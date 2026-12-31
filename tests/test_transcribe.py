@@ -253,3 +253,45 @@ def test_a_murmur_with_nothing_clearly_sung_is_drawn_but_not_named():
     assert [n[2] - 60 for n in r["notes"]] == [4, 0]
     mid = np.flatnonzero(np.abs(x - 62) < 0.5)
     assert np.allclose(r["smooth"][mid[3:-3]], 62, atol=0.2)
+
+
+def _sticky(r, x):
+    v = ~np.isnan(x)
+    assert np.array_equal(np.isnan(r["sticky"]), ~v), "drawn exactly where the voice sounds"
+    return r["sticky"]
+
+
+def test_the_locked_line_sits_on_each_swara_and_glides_between():
+    # a held note sung a little flat with vibrato, a slow slide, a note sung sharp
+    x = (Score().rest(0.2).hold(3.7, 0.6, vib=0.4, rate=5.5).glide(7.3, 0.4).hold(7.3, 0.6)
+         .rest(0.2).contour() + SA)
+    r = transcribe(x)
+    line = _sticky(r, x)
+    for t0, t1, k, _c, _v in r["notes"]:
+        i0, i1 = int(round(t0 / 0.005)), int(round(t1 / 0.005))
+        core = line[i0 + (i1 - i0) // 3: i1 - (i1 - i0) // 3]
+        assert np.all(core == k), "the middle of every note is on its swara, vibrato and all"
+    v = line[~np.isnan(line)]
+    assert np.all(np.abs(np.diff(v)) < 0.25), "no jumps: it glides"
+    assert set(np.unique(v[np.abs(v - np.round(v)) < 1e-9])) == {64.0, 67.0}
+    leave, land = np.where(v == 64)[0][-1], np.where(v == 67)[0][0]
+    rising = v[leave:land + 1]
+    assert (land - leave) * 0.005 > 0.2, "the slide stays a slide (the notes either side take the rest)"
+    assert np.all(np.diff(rising) >= 0), "and never turns back"
+
+
+def test_every_touch_of_an_ornament_reaches_its_swara_on_the_locked_line():
+    x = Score().rest(0.2).hold(7, 0.5).run([9, 7, 5, 7], 0.07).hold(4, 0.6).rest(0.2).contour() + SA
+    r = transcribe(x)
+    line = _sticky(r, x)
+    for t, p, _kind, _d in r["anchors"]:
+        assert line[int(round(t / 0.005))] == round(p)
+    assert np.all(np.abs(np.diff(line[~np.isnan(line)])) < 1.2)
+
+
+def test_a_murmur_with_no_swara_keeps_its_sung_shape_on_the_locked_line():
+    x = Score().rest(0.2).glide(3, 0.5).rest(0.2).contour() + SA + 0.0
+    r = transcribe(x, weak=~np.isnan(x))
+    v = ~np.isnan(x)
+    assert r["notes"] == []
+    assert np.allclose(r["sticky"][v], r["smooth"][v])

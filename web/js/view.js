@@ -46,6 +46,9 @@ export function fitCanvas(canvas) {
  */
 export function strokeContour(ctx, song, X, Y, o) {
   const arr = o.array || song.line;
+  // just after a switch of line, ease from the old shape to the new one
+  const k = o.array ? 1 : song.morphProgress();
+  const from = k < 1 && song.morph ? song.morph.from : null;
   const hop = song.hop;
   const stride = o.stride || 1;
   const i0 = Math.max(0, Math.floor(o.from / hop) - 1);
@@ -57,8 +60,9 @@ export function strokeContour(ctx, song, X, Y, o) {
   let px = 0;
   let py = 0;
   for (let i = i0; i <= i1; i += stride) {
-    const m = arr[i];
+    let m = arr[i];
     if (m <= 0) { prev = false; continue; }
+    if (from && from[i] > 0) m = from[i] + (m - from[i]) * k;
     const x = X(i * hop);
     const y = Y(m - song.tuning);
     const wk = song.weak[i] === 1 && o.weakAlpha !== undefined;
@@ -599,7 +603,14 @@ export class View {
       });
     }
 
-    // the singer's line
+    // the singer's line: locked to the swaras, with what was really sung traced
+    // faintly behind it so slides, pulls and vibrato can still be seen
+    const trace = s.exact ? 1 - s.morphProgress() : s.morphProgress();
+    if ((!s.exact || s.morph) && trace > 0.02) {
+      strokeContour(ctx, s, X, Y, {
+        from: t0, to: t1, color: `rgba(250,249,245,${(0.2 * trace).toFixed(3)})`, width: 1.25, array: s.smooth, stride,
+      });
+    }
     strokeContour(ctx, s, X, Y, { from: t0, to: t1, color: C.ink, width: 2, weakAlpha: 0.32, stride });
     if (playing && cur.v && cur.tag !== 'response') {
       strokeContour(ctx, s, X, Y, { from: pos - 0.3 * Math.max(0.4, eng.rate), to: pos, color: C.coral, width: 3.2 });
@@ -707,7 +718,7 @@ export class View {
     const hv = this.hover;
     if (hv && !this.drag && hv.x > GUTTER && hv.y > top && hv.y < bottom) {
       const t = this.timeAt(hv.x);
-      const g = s.gridAt(t);
+      const g = s.gridAt(t, true);
       ctx.strokeStyle = 'rgba(250,249,245,0.2)';
       ctx.lineWidth = 1;
       ctx.beginPath();

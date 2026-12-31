@@ -8,6 +8,9 @@
 
 import { describeScale, mod12, swaraText } from './swara.js';
 
+/** milliseconds the line takes to change shape between Smooth and As sung */
+const MORPH_MS = 380;
+
 export class Song {
   /**
    * @param {any} a decoded analysis (see store.decodeAnalysis)
@@ -20,13 +23,17 @@ export class Song {
     this.title = user.title || a.title;
     this.duration = a.duration;
     this.hop = a.hop;
-    // Two versions of the melody: `raw` is the pitch exactly as tracked, `smooth`
-    // is the same line without consonant dips and frame-to-frame jitter.
-    // `line` is whichever one is being shown; everything that reads pitch uses it.
+    // Versions of the melody: `raw` is the pitch exactly as tracked, `smooth` the
+    // same line without consonant dips and frame-to-frame jitter, and `sticky`
+    // that line locked to the swaras it names, gliding from one to the next.
+    // `line` is whichever one is being shown (sticky, or raw when "As sung").
     this.raw = /** @type {Float32Array} */ (a.f0);
     this.smooth = /** @type {Float32Array} */ (a.smooth || a.f0);
+    this.sticky = /** @type {Float32Array} */ (a.sticky || this.smooth);
     this.exact = false;
-    this.line = this.smooth;
+    this.line = this.sticky;
+    /** the line being morphed away from, while the view eases to the new one */
+    this.morph = /** @type {{from:Float32Array,start:number}|null} */ (null);
     this.steps = /** @type {Float32Array} */ (a.steps);
     this.plain = /** @type {Float32Array} */ (a.plain);
     this.energy = /** @type {Float32Array} */ (a.energy);
@@ -140,10 +147,20 @@ export class Song {
     this._derive();
   }
 
-  /** Show the melody as sung (true) or smoothed to its swaras (false). */
+  /** Show the melody as sung (true) or locked to its swaras (false). */
   setExact(on) {
+    if (!!on === this.exact) return;
+    this.morph = { from: this.line, start: performance.now() };
     this.exact = !!on;
-    this.line = this.exact ? this.raw : this.smooth;
+    this.line = this.exact ? this.raw : this.sticky;
+  }
+
+  /** How far the switch between lines has got: 0 just switched, 1 done. */
+  morphProgress() {
+    if (!this.morph) return 1;
+    const k = (performance.now() - this.morph.start) / MORPH_MS;
+    if (k >= 1) { this.morph = null; return 1; }
+    return k * k * (3 - 2 * k);
   }
 
   /**
@@ -167,13 +184,17 @@ export class Song {
     return { i, k, on, silent, frac: Math.min(1, (t - a) / Math.max(0.01, b - a)) };
   }
 
-  /** Pitch (grid units, 0 if unvoiced) at time t. */
-  gridAt(t) {
+  /**
+   * Pitch (grid units, 0 if unvoiced) at time t, on the line being shown, or on
+   * what was really sung when `sung` is true (cents read-outs, scoring your voice).
+   */
+  gridAt(t, sung = false) {
+    const line = sung && !this.exact ? this.smooth : this.line;
     const f = t / this.hop;
     const i = Math.floor(f);
-    if (i < 0 || i + 1 >= this.line.length) return 0;
-    const m0 = this.line[i];
-    const m1 = this.line[i + 1];
+    if (i < 0 || i + 1 >= line.length) return 0;
+    const m0 = line[i];
+    const m1 = line[i + 1];
     if (m0 <= 0) return 0;
     return (m1 > 0 ? m0 + (m1 - m0) * (f - i) : m0) - this.tuning;
   }

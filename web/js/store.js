@@ -121,6 +121,7 @@ export function decodeAnalysis(a) {
     ...a,
     f0: midiArray(a.pitch.f0),
     smooth: a.pitch.smooth ? midiArray(a.pitch.smooth) : null,
+    sticky: a.pitch.sticky ? midiArray(a.pitch.sticky) : null,
     steps: midiArray(a.pitch.steps),
     plain: midiArray(a.pitch.plain),
     energy,

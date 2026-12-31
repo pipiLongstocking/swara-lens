@@ -47,6 +47,7 @@ VIBRATO_AMP = 0.75     # semitones either side: wider than this is andolan / gam
 VIBRATO_RATE = 4.5     # cycles a second: slower swings are sung on purpose
 PULL_AMP = 0.45        # swings this small never reach a neighbour, at any speed
 LINE_WINDOW = 0.045    # seconds: the drawn line is smoothed over this much
+GLIDE_MIN = 0.05       # seconds: shortest glide from one swara to the next on the locked line
 PHRASE_GAP = 0.35      # seconds of silence that separates phrases
 OPEN_GAP = 0.08        # seconds of silence after which the voice is starting afresh
 
@@ -642,6 +643,66 @@ def _ornaments_for_run(anchors: list[Anchor], oscs: list[Oscillation], offset: i
     return out
 
 
+def _sticky_line(anchors: list[Anchor], show: np.ndarray, hop: float = HOP) -> np.ndarray:
+    """The line locked to the swaras: it sits exactly on each one and glides between.
+
+    Every named swara (a held note or a touch) is drawn on its lane, so the eye
+    can read off where the voice is. Between two swaras the line moves when the
+    voice moves: its progress from one lane to the next follows the sung line,
+    eased so it leaves one swara and settles on the next without a corner.
+    Vibrato and small pulls inside a note are flattened; the touches of an
+    ornament are kept, each reaching its swara.
+    """
+    n = len(show)
+    if not anchors:
+        return show.copy()
+    spans = []
+    for an in anchors:
+        s0 = max(0, min(n - 1, an.i0))
+        s1 = max(s0, min(n - 1, an.i1 - 1 if an.kind == "P" else an.i0))
+        if spans and s0 <= spans[-1][1]:
+            s0 = spans[-1][1] + 1
+            if s0 > s1:
+                continue
+        spans.append([s0, s1, float(round(an.p))])
+    # a jump between two swaras still glides: borrow the time from the ends of
+    # the notes either side (never more than a third of a note, never from a touch)
+    least = int(round(GLIDE_MIN / hop))
+    for left, right in zip(spans[:-1], spans[1:]):
+        need = least - (right[0] - left[1] - 1)
+        if need <= 0 or left[2] == right[2]:
+            continue
+        room_l, room_r = (left[1] - left[0]) // 3, (right[1] - right[0]) // 3
+        take_l = min(room_l, (need + 1) // 2)
+        take_r = min(room_r, need - take_l)
+        take_l = min(room_l, need - take_r)
+        left[1] -= take_l
+        right[0] += take_r
+    out = np.empty(n)
+    out[:spans[0][0]] = spans[0][2]
+    for k, (s0, s1, v) in enumerate(spans):
+        out[s0:s1 + 1] = v
+        if k + 1 == len(spans):
+            out[s1 + 1:] = v
+            break
+        a, (b, _, w) = s1 + 1, spans[k + 1]
+        m = b - a
+        if m <= 0:
+            continue
+        if w == v:
+            out[a:b] = v
+            continue
+        # how far along the voice is, from one swara to the next (0 to 1, never back)
+        sung = np.maximum.accumulate(np.clip((show[a:b] - v) / (w - v), 0.0, 1.0))
+        u = (np.arange(m) + 1.0) / (m + 1.0)
+        # trust the sung timing in the middle, pin the ends to the two swaras
+        trust = np.sin(np.pi * u) ** 2
+        prog = (1 - trust) * u + trust * sung
+        prog = prog * prog * (3 - 2 * prog)       # ease out of one lane and into the next
+        out[a:b] = v + (w - v) * prog
+    return out
+
+
 def _step_contour(anchors: list[Anchor], n: int, fallback: float) -> np.ndarray:
     """Piecewise-constant contour that jumps from anchor to anchor."""
     out = np.full(n, round(fallback), dtype=np.float64)
@@ -662,8 +723,9 @@ def transcribe(midi: np.ndarray, hop: float = HOP, tuning: float = 0.0,
                weak: np.ndarray | None = None) -> dict:
     """Analyse a cleaned contour (NaN = unvoiced). `weak` flags consonant frames.
 
-    Returns phrases, notes, ornaments, a global anchor list, `smooth` (the line
-    to draw: what was sung, minus consonants and tracking jitter) and two
+    Returns phrases, notes, ornaments, a global anchor list, `smooth` (what was
+    sung, minus consonants and tracking jitter), `sticky` (the same line locked
+    to the swaras it names, gliding between them) and two
     simplified contours for the guide synth: `steps` (anchor to anchor, crisp
     notes) and `plain` (held notes only, the skeleton of the tune).
     """
@@ -674,6 +736,7 @@ def transcribe(midi: np.ndarray, hop: float = HOP, tuning: float = 0.0,
     steps = np.full(n, np.nan)
     plain = np.full(n, np.nan)
     smooth = np.full(n, np.nan)
+    sticky = np.full(n, np.nan)
     notes: list[list] = []
     ornaments: list[dict] = []
     all_anchors: list[list] = []
@@ -688,6 +751,7 @@ def transcribe(midi: np.ndarray, hop: float = HOP, tuning: float = 0.0,
         x = despike(_smooth(midi[a:b] - tuning), hop, wk)
         anchors, oscs, show = run_anchors(x, hop, wk, opening=gap >= OPEN_GAP)
         smooth[a:b] = show + tuning
+        sticky[a:b] = _sticky_line(anchors, show, hop) + tuning
         med = float(np.median(x))
 
         for an in anchors:
@@ -714,4 +778,5 @@ def transcribe(midi: np.ndarray, hop: float = HOP, tuning: float = 0.0,
 
     ornaments.sort(key=lambda o: o["t0"])
     return {"phrases": phrases, "notes": notes, "ornaments": ornaments,
-            "anchors": all_anchors, "smooth": smooth, "steps": steps, "plain": plain}
+            "anchors": all_anchors, "smooth": smooth, "sticky": sticky,
+            "steps": steps, "plain": plain}

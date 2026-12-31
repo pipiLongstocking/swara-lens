@@ -30,7 +30,7 @@ Progress = Callable[[str, float], None]
 
 # Bumped whenever notes, ornaments or the drawn line are worked out differently.
 # Older bundles are brought up to date from their stored pitch (see `upgrade`).
-ANALYSIS_VERSION = 7
+ANALYSIS_VERSION = 8
 
 # (stage name shown to the user, share of total time)
 STAGES = [("Reading audio", 0.02), ("Separating the voice", 0.45),
@@ -94,7 +94,7 @@ def upgrade(bundle: Path) -> bool:
         analysis["pitch"]["f0"] = _pack_midi(midi)
         analysis["pitch"]["weak"] = _b64(weak.astype(np.uint8))
     tr = transcribe(midi, analysis["hop"], analysis["tuning"] / 100, weak)
-    for key in ("smooth", "steps", "plain"):
+    for key in ("smooth", "sticky", "steps", "plain"):
         analysis["pitch"][key] = _pack_midi(tr[key])
     analysis.update(_melody_fields(tr))
     hist = tonic_mod.note_histogram(tr["notes"])
@@ -151,6 +151,7 @@ def analyse_stems(vocals: np.ndarray, backing: np.ndarray, sr: int = SR,
         "pitch": {
             "f0": _pack_midi(midi),
             "smooth": _pack_midi(tr["smooth"]),
+            "sticky": _pack_midi(tr["sticky"]),
             "steps": _pack_midi(tr["steps"]),
             "plain": _pack_midi(tr["plain"]),
             "conf": _b64(np.round(np.clip(pitch["clarity"][:n], 0, 1) * 255).astype(np.uint8)),

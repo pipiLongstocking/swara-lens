@@ -105,11 +105,14 @@ computer. `./always-on.sh remove` undoes it; the log is in
   and raised, the way kan swaras are written.
 - **The swara wheel**: twelve places on a circle with Sa at the top, the song's scale drawn as a
   shape inside it and named at its corners. The corner of the swara being sung lights up, the next
-  one is ringed, and a needle follows the exact pitch, so an ornament is seen swinging between
+  one is ringed, and a needle follows the line, so an ornament is seen swinging between
   corners. The swara's lane glows on the plot as well.
-- The line is drawn **Smooth** (everything the voice did, every slide, touch and vibrato, without
-  consonant dips and tracking jitter) or **As sung** (the pitch exactly as tracked). `R` switches
-  between them.
+- The line is drawn **Smooth** or **As sung**, and `R` switches between them (the line eases from
+  one shape to the other). Smooth locks the line to the swaras: every note sits exactly on its
+  lane, every touch of an ornament reaches its swara, and in between the line glides, moving when
+  the voice moves and easing out of one lane and into the next. What was really sung (every slide,
+  pull and vibrato, without consonant dips) is traced faintly behind it. As sung is the pitch
+  exactly as tracked.
 - Slow down to 25% without changing pitch. Gapless looping of any passage, with loop edges that snap
   to note and phrase boundaries.
 - Three ways to listen: the singer, the singer plus a guide voice, or the guide alone. The guide can
@@ -157,7 +160,7 @@ ornament, scroll to move, pinch or `⌘`-scroll to zoom in time, `⌥`-scroll to
 | Track the pitch | `swaralens/pitch.py` | [CREPE](https://github.com/maxrmorrison/torchcrepe) gives a robust, octave-correct track; a short-window autocorrelation (about three pitch periods) then sharpens it so fast ornaments are not smeared. Pitch that is only an instrument leaking into the vocal track is recognised and dropped, and so is pitch read off hiss: a frame with most of its power above 3.5 kHz, or a flat spectrum, is a breath or a sibilant. |
 | Find Sa and the scale | `swaralens/tonic.py` | Candidates for Sa are scored on the key of the accompaniment, the notes the singer holds longest, and the notes phrases end on. |
 | Find the beat | `swaralens/rhythm.py` | librosa's beat tracker on the accompaniment. |
-| Notes and ornaments | `swaralens/transcribe.py` | The voice only counts as having left a swara once it is most of the way to the next one, so vibrato, wobble and small pulls stay one note; a slow swing that settles on the neighbour is two. Movement between notes is classified by its shape, speed and range. Consonants and syllable onsets are detected and not mistaken for ornaments. The line that is drawn is the tracked pitch with consonants bridged and jitter smoothed out; nothing melodic is removed from it. |
+| Notes and ornaments | `swaralens/transcribe.py` | The voice only counts as having left a swara once it is most of the way to the next one, so vibrato, wobble and small pulls stay one note; a slow swing that settles on the neighbour is two. Movement between notes is classified by its shape, speed and range. Consonants and syllable onsets are detected and not mistaken for ornaments. The faint trace is the tracked pitch with consonants bridged and jitter smoothed out; nothing melodic is removed from it. The Smooth line locks that to the swaras: it holds each named swara on its lane and, between two, follows how far the voice has got from one to the next, eased at both ends, taking at least 50 ms over any change. |
 | Play it back | `web/js/engine.js` | [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) runs as a WebAssembly audio worklet. The stretcher, the guide synth and the playhead all read one shared time map, which keeps them locked together at any speed. |
 
 Each analysed song is a folder in `library/` holding the two stems as FLAC and one `analysis.json`.
@@ -174,8 +177,10 @@ What has been measured:
 - **Playback**: the pitch coming out of the speakers matches the drawn line at the playhead to
   within about 1 cent at 100%, 50% and 25% speed, and loops repeat without a gap.
 - **A real song** (Arijit Singh's *Phir Le Aya Dil*): Sa comes out as G, the same key a published
-  chord chart gives. The smooth line stays within 0.02 of a semitone of the tracked pitch half
+  chord chart gives. The faint trace stays within 0.02 of a semitone of the tracked pitch half
   the time and within 0.13 nine times in ten; the rest is consonants it draws straight across.
+  On the Smooth line, all 686 notes sit on their swara through their middle third, all 44 touches
+  reach theirs, and 81% of the sung time is drawn exactly on a lane.
 
 What to keep in mind:
 

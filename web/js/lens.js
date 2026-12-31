@@ -275,7 +275,7 @@ export class Lens {
     const s = this.song;
     if (!s || m.midi <= 0 || m.clarity < 0.75 || !m.moving) return;
     let g = m.midi - s.tuning - s.transpose;
-    const target = s.gridAt(m.pos);
+    const target = s.gridAt(m.pos, true);
     if (target > 0) g += 12 * Math.round((target - g) / 12);        // compare in the singer's octave
     else {
       const last = this.view.mic[this.view.mic.length - 1];
@@ -300,7 +300,7 @@ export class Lens {
     if (!s || this.take.length < 6) { this.take = []; return; }
     const errs = [];
     for (const p of this.take) {
-      const t = s.gridAt(p.pos);
+      const t = s.gridAt(p.pos, true);
       if (t > 0) errs.push(Math.abs(p.g - t) * 100);
     }
     this.take = [];
@@ -364,6 +364,9 @@ export class Lens {
         from: ta, to: tb, color: 'rgba(232,165,90,0.7)', width: 1.5,
         array: this.view.guideStyle === 1 ? s.steps : s.plain,
       });
+    }
+    if (!s.exact) {
+      strokeContour(ctx, s, X, Y, { from: ta, to: tb, color: 'rgba(250,249,245,0.22)', width: 1.4, array: s.smooth });
     }
     strokeContour(ctx, s, X, Y, { from: ta, to: tb, color: C.ink, width: 2.5, weakAlpha: 0.32 });
 
